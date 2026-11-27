@@ -7,7 +7,7 @@ const AEGIS_MAX_BUF ulong 1048576
 const AEGIS_MAX_MSG ulong 65536
 const AEGIS_PAD_MAX ulong 131072
 const AEGIS_STATE_LEN ulong 160
-const AEGIS_FRAME_HDR ulong 64
+const AEGIS_FRAME_HDR ulong 72
 
 note Exit / fail-stop status codes
 const EXIT_OK int 0
@@ -20,7 +20,8 @@ const EXIT_HALT_PAD_EXHAUST int 80
 const EXIT_HALT_NONCANON int 81
 const EXIT_HALT_SHARE int 82
 
-note Operation modes in envelope header
+note Operation modes in envelope header & vault policy byte (gState[6])
+const POLICY_IT_REQUIRED uchar 0
 const MODE_IT_ONLY uchar 1
 const MODE_CASCADE uchar 2
 const MODE_PQ_SPONGE uchar 3

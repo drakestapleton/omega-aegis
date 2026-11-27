@@ -34,12 +34,16 @@
        `halted_trace_never_releases`) + non-vacuity negative control (`broken_vault_leaks_after_tamper`).
     9. Lucas-Lehmer Residue Witness for Mersenne Prime M127 = 2^127 - 1 (`m127_lucas_lehmer_zero`),
        kernel-checked via certificate soundness without `native_decide`.
+   10. Strict Canonical 16-Byte `F_{M127}` Wire Decode (`m127_strict_decode_iff_canonical`) and
+       Vault Mode-Policy Downgrade Exclusion (`policy_it_required_blocks_pq`) matching
+       `m127_load16_strict` (`om/10_m127_field.om`) and `policy_allows_mode` (`om/50_aegis_vault.om`).
 
   Model-to-system link:
-    - 5-limb (26,26,26,26,23) formula matches `om/10_m127_field.om` (`m127_mul`).
-    - Horner & Estrin evaluators match `om/20_dm127_mac.om` (`dm127_eval_horner`, `dm127_eval_estrin`).
+    - 5-limb (26,26,26,26,23) formula & strict canonical decode match `om/10_m127_field.om` (`m127_mul`, `m127_load16_strict`).
+    - Horner & Estrin evaluators match `om/20_dm127_mac.om` (`dm127_lane_absorb`, `dm127_lane_finish`, `dm127_mac_gOut`).
     - OM-HELIX-1024 round matches `om/30_helix1024.om` (`hx_qmix`, `hx_round`).
-    - Fail-stop latch & monotonic pad cursor match `om/50_aegis_vault.om`.
+    - Shamir secret sharing matches `om/40_shamir.om` (`shamir_split_key`, `shamir_reconstruct`).
+    - Fail-stop latch, mode-policy downgrade guard & monotonic pad cursor match `om/50_aegis_vault.om` (`policy_allows_mode`, `aegis_open_hdr`, `aegis_open_verify`) and `om/60_cli.om` (`cmd_seal`, `cmd_open`).
 -/
 
 namespace OmegaAegisProof
@@ -1525,6 +1529,98 @@ theorem m127_lucas_lehmer_zero : lucasLehmer 125 4 M127 = 0 := by
   have hcert : llCheckCert M127 m127LLCert = true := by decide
   exact llCheckCert_sound M127 m127LLCert.tail 4 hcert
 
+/-! ## Section 10: Canonical Wire Decode & Mode-Policy Downgrade Exclusion -/
+
+/-- Exact model of `m127_load16_strict` in `om/10_m127_field.om`:
+    rejects bit 127 set (`hi >= 2^63`) AND exact modulus `M127 = 2^127 - 1`. -/
+def m127Load16StrictOk (lo hi : BitVec 64) : Bool :=
+  decide ((hi &&& (0x8000000000000000#64)) = 0#64) &&
+  !(decide (lo = 0xffffffffffffffff#64) && decide (hi = 0x7fffffffffffffff#64))
+
+theorem hi_topbit_zero_iff (hi : BitVec 64) :
+    (hi &&& 0x8000000000000000#64 = 0#64) ↔ hi.toNat < 2 ^ 63 := by
+  constructor
+  · intro h
+    have hbit : (hi &&& 0x8000000000000000#64)[63] = false := by rw [h]; rfl
+    rw [BitVec.getElem_and] at hbit
+    have hm63 : (0x8000000000000000#64)[63] = true := by decide
+    rw [hm63, Bool.and_true] at hbit
+    have hlsb : hi.getLsbD 63 = false := by simpa [BitVec.getLsbD_eq_getElem] using hbit
+    simp only [BitVec.getLsbD, Nat.testBit, Nat.shiftRight_eq_div_pow] at hlsb
+    have hlt := hi.isLt
+    have hq_le : hi.toNat / 2 ^ 63 ≤ 1 := by omega
+    by_cases h0 : hi.toNat / 2 ^ 63 = 0
+    · omega
+    · have h1 : hi.toNat / 2 ^ 63 = 1 := by omega
+      rw [h1] at hlsb
+      simp at hlsb
+  · intro hlt
+    ext i hi64
+    simp only [BitVec.getElem_and, BitVec.getElem_zero]
+    by_cases hi63 : i = 63
+    · subst hi63
+      have hdiv0 : hi.toNat / 2 ^ 63 = 0 := Nat.div_eq_of_lt hlt
+      have hlsb : hi.getLsbD 63 = false := by
+        simp [BitVec.getLsbD, Nat.testBit, Nat.shiftRight_eq_div_pow, hdiv0]
+      have hel : hi[63] = false := by simpa [BitVec.getLsbD_eq_getElem] using hlsb
+      simp [hel]
+    · have hm0 : (0x8000000000000000#64).getLsbD i = false := by
+        have hle62 : i ≤ 62 := by omega
+        simp only [BitVec.getLsbD, Nat.testBit, Nat.shiftRight_eq_div_pow]
+        have hpow2 : 2 ^ (i + 1) ∣ 2 ^ 63 := Nat.pow_dvd_pow 2 (by omega)
+        have hmaskv : (0x8000000000000000#64).toNat = 2 ^ 63 := by decide
+        rw [hmaskv]
+        rcases hpow2 with ⟨q, hq⟩
+        have hq' : 2 ^ 63 = 2 ^ i * (2 * q) := by
+          rw [hq, Nat.pow_succ, Nat.mul_assoc]
+        rw [hq', Nat.mul_div_right _ (Nat.pow_pos (by decide : 0 < 2))]
+        have hmod : 1 &&& (2 * q) = 0 := by
+          have : (2 * q) % 2 = 0 := by omega
+          rw [Nat.and_comm, Nat.and_one_is_mod, this]
+        simp [hmod]
+      have hmel : (0x8000000000000000#64)[i] = false := by
+        rw [← BitVec.getLsbD_eq_getElem hi64]
+        exact hm0
+      simp [hmel]
+
+theorem m127_strict_decode_iff_canonical (lo hi : BitVec 64) :
+    m127Load16StrictOk lo hi = true ↔ lo.toNat + hi.toNat * 2 ^ 64 < M127 := by
+  dsimp only [m127Load16StrictOk, M127]
+  simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.and_eq_false_iff,
+             decide_eq_true_eq, decide_eq_false_iff_not, hi_topbit_zero_iff]
+  have hlo : lo.toNat < 2 ^ 64 := lo.isLt
+  have hhi : hi.toNat < 2 ^ 64 := hi.isLt
+  have hlo_eq : (lo = 0xffffffffffffffff#64) ↔ lo.toNat = 2 ^ 64 - 1 := by
+    constructor
+    · intro h; rw [h]; decide
+    · intro h; apply BitVec.eq_of_toNat_eq; exact h
+  have hhi_eq : (hi = 0x7fffffffffffffff#64) ↔ hi.toNat = 2 ^ 63 - 1 := by
+    constructor
+    · intro h; rw [h]; decide
+    · intro h; apply BitVec.eq_of_toNat_eq; exact h
+  rw [hlo_eq, hhi_eq]
+  omega
+
+/-- Exact model of `policy_allows_mode` in `om/50_aegis_vault.om` (`0 = IT_REQUIRED`,
+    `1 = IT_ONLY`, `2 = CASCADE`, `3 = PQ_SPONGE`). -/
+def policyAllowsMode (policy mode : Nat) : Bool :=
+  if policy = 0 then
+    decide (mode = 1 ∨ mode = 2)
+  else
+    decide (policy = mode)
+
+/-- Any vault requiring Layer-0 IT authentication (`policy ∈ {0, 1, 2}`) strictly rejects
+    a `PQ_SPONGE` (`mode = 3`) wire downgrade and only admits `IT_ONLY` or `CASCADE`. -/
+theorem policy_it_required_blocks_pq (policy mode : Nat)
+    (hp : policy ≤ 2) (hallow : policyAllowsMode policy mode = true) :
+    mode ≠ 3 ∧ (mode = 1 ∨ mode = 2) := by
+  dsimp only [policyAllowsMode] at hallow
+  split at hallow
+  · simp only [decide_eq_true_eq] at hallow
+    omega
+  · simp only [decide_eq_true_eq] at hallow
+    omega
+
 /-! ## Axiom Audit (Zero `sorry`, Zero `native_decide`, Standard Axioms Only) -/
 
 #print axioms otp_bijective
@@ -1547,5 +1643,7 @@ theorem m127_lucas_lehmer_zero : lucasLehmer 125 4 M127 = 0 := by
 #print axioms halted_trace_never_releases
 #print axioms broken_vault_leaks_after_tamper
 #print axioms m127_lucas_lehmer_zero
+#print axioms m127_strict_decode_iff_canonical
+#print axioms policy_it_required_blocks_pq
 
 end OmegaAegisProof

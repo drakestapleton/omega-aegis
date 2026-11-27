@@ -22,7 +22,7 @@ text modeCascade "cascade"
 text modePq "pq"
 
 text tUsage "Usage: omega-aegis <self-test|fault-probe|hash|keygen|padgen|init|seal|open|split|combine|seal-file|verify-file|bench> ...\n"
-text tOkSelfTest "AEGIS_SELF_TEST PASS (M127 + FermatInv + Horner==Estrin + OM-HELIX-1024 KATs + 3x 1-bit tamper probes)\n"
+text tOkSelfTest "AEGIS_SELF_TEST PASS (M127 + FermatInv + Horner==Estrin + OM-HELIX-1024 KATs + 4x 1-bit tamper probes)\n"
 text tOkKeygen "AEGIS_KEYGEN OK 64B\n"
 text tOkPadgen "AEGIS_PADGEN OK\n"
 text tOkInit "AEGIS_INIT OK\n"
@@ -312,29 +312,6 @@ printStr tOkPadgen
 ret EXIT_OK
 end
 
-fn cmd_init to int
-if lt argcnt 5
-  printErr tErrArgs
-  ret EXIT_USAGE
-end
-if ne load_gKey_arg 3 0
-  printErr tErrIo
-  ret EXIT_IO
-end
-padLen = load_slab_arg 1 AEGIS_PAD_MAX 4
-if lt padLen 0
-  printErr tErrIo
-  ret EXIT_IO
-end
-state_init_mem ulong padLen
-if ne save_gState_arg 2 0
-  printErr tErrIo
-  ret EXIT_IO
-end
-printStr tOkInit
-ret EXIT_OK
-end
-
 fn parse_mode_arg idx ulong to uchar
 mb = new uchar 256 0
 ml = getArgLocal idx mb
@@ -351,6 +328,38 @@ if strEq mb ulong ml modePq
   ret MODE_PQ_SPONGE
 end
 ret uchar 0
+end
+
+note init <state> <key> <pad> [policy:it|cascade|pq] (default policy=0: IT_REQUIRED = it|cascade only, blocks pq downgrade)
+fn cmd_init to int
+if lt argcnt 5
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+pol = POLICY_IT_REQUIRED
+if ge argcnt 6
+  pol = parse_mode_arg 5
+  if eq pol uchar 0
+    printErr tErrArgs
+    ret EXIT_USAGE
+  end
+end
+if ne load_gKey_arg 3 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+padLen = load_slab_arg 1 AEGIS_PAD_MAX 4
+if lt padLen 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+state_init_mem ulong padLen pol
+if ne save_gState_arg 2 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+printStr tOkInit
+ret EXIT_OK
 end
 
 note seal <mode:it|cascade|pq> <state> <key> <pad> <infile> <outfile>
@@ -380,6 +389,10 @@ if eq sv 1
 end
 if ne sv 0
   printErr tErrStateTamper
+  ret EXIT_HALT_TAMPER
+end
+if ne policy_allows_mode get gState 6 mode 1
+  printErr tErrPolicy
   ret EXIT_HALT_TAMPER
 end
 padLen = load_slab_arg 1 AEGIS_PAD_MAX 5
@@ -487,8 +500,14 @@ if lt rc1 0
   printErr tErrNonCanon
   ret EXIT_HALT_NONCANON
 end
-note Receiver-side strict non-overlapping pad-cursor enforcement (prevents OTP reuse!)
+note Enforce pinned vault policy (prevents P=NP wire downgrade to PQ-SPONGE!)
 omode = uchar get gMeta 0
+if ne policy_allows_mode get gState 6 omode 1
+  latch_gState_arg 2
+  printErr tErrPolicy
+  ret EXIT_HALT_TAMPER
+end
+note Receiver-side strict non-overlapping pad-cursor enforcement (prevents OTP reuse!)
 if or eq omode MODE_IT_ONLY eq omode MODE_CASCADE
   if lt get gMeta 2 gState_get64 16
     latch_gState_arg 2
@@ -507,6 +526,10 @@ if lt rc2 0
     printErr tErrNonCanon
     ret EXIT_HALT_NONCANON
   end
+  if eq rc2 -177
+    printErr tErrTamperB
+    ret EXIT_HALT_TAMPER
+  end
   printErr tErrTamperA
   ret EXIT_HALT_TAMPER
 end
@@ -515,12 +538,13 @@ gState_put64 8 get gMeta 1
 if or eq omode MODE_IT_ONLY eq omode MODE_CASCADE
   gState_put64 16 add get gMeta 2 add 64 get gMeta 4
 end
-ctLen = aegis_open_decrypt
-if ne save_slab_arg 3 ulong ctLen 6 0
+note Persist updated monotonic seq & pad_cursor BEFORE releasing any plaintext to disk!
+if ne save_gState_arg 2 0
   printErr tErrIo
   ret EXIT_IO
 end
-if ne save_gState_arg 2 0
+ctLen = aegis_open_decrypt
+if ne save_slab_arg 3 ulong ctLen 6 0
   printErr tErrIo
   ret EXIT_IO
 end

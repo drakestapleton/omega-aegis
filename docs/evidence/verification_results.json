@@ -8,12 +8,14 @@
     "exhaustive_1bit_tamper": {
       "cascade_bits_caught": "1384/1384",
       "it_only_bits_caught": "1384/1384",
+      "pq_sponge_bits_caught": "1384/1384",
       "vault_state_bits_caught": "1280/1280",
+      "total_bits_caught": "5432/5432",
       "plaintext_bytes_leaked": 0,
-      "elapsed_s": 12.1
+      "elapsed_s": 166.16
     },
-    "state_machine_failsafes": "PASS (replay=79, sticky_halt=78, pad_reuse=79, pad_exhaust=80, noncanon=81, oversize_failclosed=3)",
-    "self_binary_and_shamir": "PASS (self-binary 10/10 1-bit patches caught, manifest 5/5 caught, Shamir C(5,3)=10/10 exact, 7/7 share bit-flips caught)",
+    "state_machine_failsafes": "PASS (replay=79, sticky_halt=78, pad_reuse=79, pad_exhaust=80, noncanon_4x=81, downgrade_3x=77, tagB=77, oversize_failclosed=3)",
+    "self_binary_and_shamir": "PASS (self-binary 10/10 1-bit patches caught, manifest 5/5 caught, Shamir C(5,3)=10/10 exact, 7/7 share bit-flips + 2/2 non-canonical M127 shares caught)",
     "helix1024_cryptanalysis": {
       "round_invertibility_trials": "500/500 exact",
       "sac_avalanche": {
@@ -43,5 +45,5 @@
       }
     }
   },
-  "bench_raw": "AEGIS_BENCH helix1024_64k_ns=3114341 dm127_64k_ns=1678885 cascade_4k_ns=527968"
+  "bench_raw": "AEGIS_BENCH helix1024_64k_ns=15509263 dm127_64k_ns=25777698 cascade_4k_ns=2459268"
 }

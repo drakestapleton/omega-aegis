@@ -149,7 +149,7 @@ fn dm127_absorb_gFileBuf startOff ulong n ulong to void
 blk = new ulong 5 0
 tmp = new uchar 16 0
 pos = ulong 0
-while lt pos n bound 16384
+while lt pos n bound 18432
   remn = sub n pos
   clen = remn
   if gt clen 15

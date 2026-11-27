@@ -3,7 +3,10 @@ note 30_helix1024.om: OM-HELIX-1024 — Sovereign 1024-bit 4-strand braided Alge
 note Odd-Group (a + b + 2ab) + Cross-Strand Toffoli Sponge Permutation.
 note Zero SHA, zero AES, zero ChaCha, zero lookup tables.
 note Rate = 256 bits (32 B), Capacity = 768 bits (96 B), 24 rounds.
-note Post-quantum targets (under P != NP): 256-bit collision (2^(c/3)), 384-bit preimage (2^(c/2)), 256-bit key recovery (512-bit key).
+note Honest quantum targets (under P != NP):
+note   - 512-bit hash/MAC (n=512, c=768): min(n,c)/2 = 256-bit classical collision & Grover preimage, min(n,c)/3 = 170.6-bit BHT collision.
+note   - 256-bit Tag_B (n=256, c=768): 256-bit online forgery, min(n,c)/2 = 128-bit Grover, min(n,c)/3 = 85.3-bit BHT; 512-bit key -> 256-bit Grover key recovery.
+note   - Capacity c=768 supports c/2=384-bit classical / c/3=256-bit BHT / c/2=384-bit Grover only for >=768-bit XOF outputs.
 note Round bijectivity machine-proved in Lean 4 (`OmegaAegisProof.helix1024_round_bijective`).
 
 global hxS ulong 16

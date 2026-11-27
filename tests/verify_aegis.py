@@ -125,8 +125,10 @@ def main():
                 out_f = os.path.join(tmp, f"dec_{mname}_{n}.bin")
                 pt = bytes(rng.getrandbits(8) for _ in range(n))
                 open(in_f, "wb").write(pt)
-                assert run_bin("init", s_st, key_f, pad_f).returncode == 0
-                assert run_bin("init", r_st, key_f, pad_f).returncode == 0
+                init_args = ["init", s_st, key_f, pad_f] + (["pq"] if mname == "pq" else [])
+                init_r_args = ["init", r_st, key_f, pad_f] + (["pq"] if mname == "pq" else [])
+                assert run_bin(*init_args).returncode == 0
+                assert run_bin(*init_r_args).returncode == 0
                 sr = run_bin("seal", mname, s_st, key_f, pad_f, in_f, ct_f)
                 assert sr.returncode == 0, f"seal {mname} len={n} failed: {sr.returncode} {sr.stderr}"
                 env = open(ct_f, "rb").read()
@@ -149,8 +151,9 @@ def main():
             in_f = os.path.join(tmp, f"bf_pt_{mode_name}.bin")
             ct_f = os.path.join(tmp, f"bf_ct_{mode_name}.bin")
             open(in_f, "wb").write(msg_bytes)
-            assert run_bin("init", s_st, key_f, pad_f).returncode == 0
-            assert run_bin("init", r_st_clean, key_f, pad_f).returncode == 0
+            init_extra = ["pq"] if mode_name == "pq" else []
+            assert run_bin("init", s_st, key_f, pad_f, *init_extra).returncode == 0
+            assert run_bin("init", r_st_clean, key_f, pad_f, *init_extra).returncode == 0
             assert run_bin("seal", mode_name, s_st, key_f, pad_f, in_f, ct_f).returncode == 0
             orig_env = open(ct_f, "rb").read()
             orig_rst = open(r_st_clean, "rb").read()
@@ -180,6 +183,7 @@ def main():
 
         c_cas, tot_cas = exhaustive_bitflip_test("cascade", b"SOVEREIGN-ONE-BIT-HALT-PROOF-CASCADE!")
         c_it, tot_it = exhaustive_bitflip_test("it", b"SOVEREIGN-ONE-BIT-HALT-PROOF-IT-ONLY!")
+        c_pq, tot_pq = exhaustive_bitflip_test("pq", b"SOVEREIGN-ONE-BIT-HALT-PROOF-PQ-MODE!")
 
         # Also exhaustive 1-bit flip across ALL 1,280 bits of vault.state!
         st_orig_f = os.path.join(tmp, "bf_state_orig.state")
@@ -203,11 +207,13 @@ def main():
         report["tests"]["exhaustive_1bit_tamper"] = {
             "cascade_bits_caught": f"{c_cas}/{tot_cas}",
             "it_only_bits_caught": f"{c_it}/{tot_it}",
+            "pq_sponge_bits_caught": f"{c_pq}/{tot_pq}",
             "vault_state_bits_caught": f"{c_st}/{len(orig_st)*8}",
+            "total_bits_caught": f"{c_cas + c_it + c_pq + c_st}/{tot_cas + tot_it + tot_pq + len(orig_st)*8}",
             "plaintext_bytes_leaked": 0,
             "elapsed_s": round(dt_bf, 2),
         }
-        print(f"[4/7] PASS: Exhaustive 1-bit flip torture: CASCADE {c_cas}/{tot_cas}, IT-ONLY {c_it}/{tot_it}, STATE {c_st}/1280 (0 bytes leaked, {dt_bf:.2f}s)")
+        print(f"[4/7] PASS: Exhaustive 1-bit flip torture: CASCADE {c_cas}/{tot_cas}, IT-ONLY {c_it}/{tot_it}, PQ {c_pq}/{tot_pq}, STATE {c_st}/1280 (0 bytes leaked, {dt_bf:.2f}s)")
 
         # 5. Sticky HALT latch, Replay, Pad Reuse, Pad Exhaustion, Non-Canonical Tag, Oversized File
         s_st = os.path.join(tmp, "sm_s.state")
@@ -257,27 +263,66 @@ def main():
         # After exhaustion latch, even PQ mode on same state MUST refuse with 78!
         assert run_bin("seal", "pq", sp_st, key_f, small_pad, m1_in, c2_f).returncode == 78
 
-        # Non-canonical Tag_A (set MSB bit 127 in Tag_A) -> MUST exit 81
+        # Non-canonical Tag_A boundary suite (top-bit set AND exact M127 = 2^127 - 1 on BOTH lanes) -> MUST exit 81 + HALT
+        base_it_env = open(c1_f, "rb").read()
+        tag_a_off = 72 + 50
+        m127_le = b"\xff" * 15 + b"\x7f"
+        noncanon_cases = [
+            ("lane1_topbit", lambda b: b.__setitem__(tag_a_off + 15, b[tag_a_off + 15] | 0x80)),
+            ("lane2_topbit", lambda b: b.__setitem__(tag_a_off + 31, b[tag_a_off + 31] | 0x80)),
+            ("lane1_eq_m127", lambda b: b.__setitem__(slice(tag_a_off, tag_a_off + 16), m127_le)),
+            ("lane2_eq_m127", lambda b: b.__setitem__(slice(tag_a_off + 16, tag_a_off + 32), m127_le)),
+        ]
         r_st3 = os.path.join(tmp, "sm_r3.state")
-        assert run_bin("init", r_st3, key_f, pad_f).returncode == 0
-        nc_env = bytearray(open(c1_f, "rb").read())
-        nc_env[72 + 50 + 15] |= 0x80
         nc_f = os.path.join(tmp, "nc.aegs")
-        open(nc_f, "wb").write(nc_env)
-        # Use small_pad matching c1_f
-        assert run_bin("init", r_st3, key_f, small_pad).returncode == 0
-        ncr = run_bin("open", r_st3, key_f, small_pad, nc_f, d2_f)
-        assert ncr.returncode == 81, f"Non-canonical tag expected 81, got {ncr.returncode}"
+        for cname, mutator in noncanon_cases:
+            nc_env = bytearray(base_it_env)
+            mutator(nc_env)
+            open(nc_f, "wb").write(nc_env)
+            assert run_bin("init", r_st3, key_f, small_pad).returncode == 0
+            if os.path.exists(d2_f):
+                os.remove(d2_f)
+            ncr = run_bin("open", r_st3, key_f, small_pad, nc_f, d2_f)
+            assert ncr.returncode == 81, f"Non-canonical {cname} expected 81, got {ncr.returncode}"
+            assert not os.path.exists(d2_f), f"Plaintext leaked on non-canonical {cname}"
+            assert open(r_st3, "rb").read()[5] == 1, f"HALT latch not set on non-canonical {cname}"
+
+        # P=NP Mode-Downgrade Attack Test: forged valid PQ-SPONGE frame (with real master.key!)
+        # sent to default (IT_REQUIRED), cascade-pinned, and it-pinned receivers MUST HALT (77) with 0 leak!
+        forged_pq = ref.aegis_seal_ref(3, 1, 0, key_bytes, pad_bytes, b"\x99" * 32, b"", b"p-eq-np-downgrade!")
+        forged_pq_f = os.path.join(tmp, "forged_pq.aegs")
+        open(forged_pq_f, "wb").write(forged_pq)
+        for pol_args in [[], ["cascade"], ["it"]]:
+            r_pol = os.path.join(tmp, f"sm_r_pol_{'_'.join(pol_args) or 'default'}.state")
+            assert run_bin("init", r_pol, key_f, pad_f, *pol_args).returncode == 0
+            if os.path.exists(d2_f):
+                os.remove(d2_f)
+            dr = run_bin("open", r_pol, key_f, pad_f, forged_pq_f, d2_f)
+            assert dr.returncode == 77, f"Mode downgrade escaped policy={pol_args}: rc={dr.returncode}"
+            assert b"MODE_POLICY_DOWNGRADE_REJECTED" in dr.stderr
+            assert not os.path.exists(d2_f), f"Plaintext leaked on mode downgrade policy={pol_args}"
+            assert open(r_pol, "rb").read()[5] == 1, f"HALT latch not tripped on mode downgrade policy={pol_args}"
+
+        # Distinct Tag_B failure message on CASCADE (flip 1 bit in Tag_B) -> exit 77 + HELIX1024_MAC_FAILED
+        r_tagb = os.path.join(tmp, "sm_r_tagb.state")
+        assert run_bin("init", r_tagb, key_f, pad_f).returncode == 0
+        cas_env = ref.aegis_seal_ref(2, 1, 0, key_bytes, pad_bytes, b"\x55" * 32, b"", b"check tag B")
+        cas_mut = bytearray(cas_env)
+        cas_mut[-1] ^= 1
+        cas_mut_f = os.path.join(tmp, "cas_tagb.aegs")
+        open(cas_mut_f, "wb").write(cas_mut)
+        tbr = run_bin("open", r_tagb, key_f, pad_f, cas_mut_f, d2_f)
+        assert tbr.returncode == 77 and b"HELIX1024_MAC_FAILED" in tbr.stderr and not os.path.exists(d2_f)
 
         # Oversized input (> 65536 B) -> fail closed with EXIT_IO (3)
         big_f = os.path.join(tmp, "big.bin")
         open(big_f, "wb").write(b"Z" * 65537)
         s_st2 = os.path.join(tmp, "sm_s2.state")
-        assert run_bin("init", s_st2, key_f, pad_f).returncode == 0
+        assert run_bin("init", s_st2, key_f, pad_f, "pq").returncode == 0
         assert run_bin("seal", "pq", s_st2, key_f, pad_f, big_f, c2_f).returncode == 3
 
-        report["tests"]["state_machine_failsafes"] = "PASS (replay=79, sticky_halt=78, pad_reuse=79, pad_exhaust=80, noncanon=81, oversize_failclosed=3)"
-        print("[5/7] PASS: Fail-stop state machine (replay, sticky latch, pad reuse, pad exhaustion, non-canonical tag, oversize fail-closed)")
+        report["tests"]["state_machine_failsafes"] = "PASS (replay=79, sticky_halt=78, pad_reuse=79, pad_exhaust=80, noncanon_4x=81, downgrade_3x=77, tagB=77, oversize_failclosed=3)"
+        print("[5/7] PASS: Fail-stop state machine (replay, sticky latch, pad reuse, pad exhaustion, 4x non-canonical M127/topbit, 3x P=NP downgrade reject, oversize fail-closed)")
 
         # 6. Binary anti-virus self-seal + Shamir (3, 5) threshold secret sharing
         bin_copy = os.path.join(tmp, "omega-aegis-copy")
@@ -328,9 +373,16 @@ def main():
             mut[off] ^= 1
             open(tampered_sh, "wb").write(mut)
             assert run_bin("combine", "3", rec_f, tampered_sh, shares[1], shares[2]).returncode == 82
+        # Non-canonical Shamir share values (== M127 and bit-127 set) WITH recomputed valid unkeyed seal -> MUST still reject (82)!
+        for nc_val in [b"\xff" * 15 + b"\x7f", b"\x00" * 15 + b"\x80"]:
+            mut = bytearray(sh_orig)
+            mut[16:32] = nc_val
+            mut[96:128] = ref.hx_sponge(0x5348414d495206, bytes(mut[:96]), 0x4c, 32)
+            open(tampered_sh, "wb").write(mut)
+            assert run_bin("combine", "3", rec_f, tampered_sh, shares[1], shares[2]).returncode == 82
 
-        report["tests"]["self_binary_and_shamir"] = f"PASS (self-binary 10/10 1-bit patches caught, manifest 5/5 caught, Shamir C(5,3)={subsets_ok}/10 exact, 7/7 share bit-flips caught)"
-        print(f"[6/7] PASS: Self-binary anti-virus manifest ({len(bin_orig)} B, 10/10 patches caught) & Shamir (3,5) ({subsets_ok}/10 subsets exact, 7/7 tampers caught)")
+        report["tests"]["self_binary_and_shamir"] = f"PASS (self-binary 10/10 1-bit patches caught, manifest 5/5 caught, Shamir C(5,3)={subsets_ok}/10 exact, 7/7 share bit-flips + 2/2 non-canonical M127 shares caught)"
+        print(f"[6/7] PASS: Self-binary anti-virus manifest ({len(bin_orig)} B, 10/10 patches caught) & Shamir (3,5) ({subsets_ok}/10 subsets exact, 9/9 share tampers/noncanon caught)")
 
         # 7. Cryptanalytic Verification of OM-HELIX-1024: Round Invertibility + Strict Avalanche Criterion (SAC)
         inv_ok = 0
@@ -388,7 +440,7 @@ def main():
         print(f"[7/7] PASS: OM-HELIX-1024 invertibility ({inv_ok}/500) & SAC avalanche: R1={sac_results['rounds_1']['avg_flip_pct']}%, R2={sac_results['rounds_2']['avg_flip_pct']}%, R3={sac_results['rounds_3']['avg_flip_pct']}%, R24={sac_results['rounds_24']['avg_flip_pct']}%")
         print(f"BENCH: {bench_line}")
 
-        out_json = os.path.join(ROOT, "docs", "evidence", "verification_results.json")
+        out_json = os.environ.get("AEGIS_OUT_JSON", os.path.join(ROOT, "docs", "evidence", "verification_results.json"))
         open(out_json, "w").write(json.dumps(report, indent=2) + "\n")
         print(f"ALL 7 VERIFICATION SUITES PASSED. Receipt written to {out_json}")
     finally:

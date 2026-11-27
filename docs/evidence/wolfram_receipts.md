@@ -112,10 +112,21 @@ Every mathematical constant, primality check, limb overflow bound, and security 
   ```
 - **Reply:**
   - `rate_bits` = `256`, `cap_bits` = `768`
-  - `classical_collision_bits` = `384`
-  - `quantum_collision_bht_cns_bits` = `256`
-  - `quantum_preimage_grover_bits` = `384`
+  - `classical_collision_bits` = `384` *(capacity ceiling $c/2$ only; see audit note below)*
+  - `quantum_collision_bht_cns_bits` = `256` *(capacity ceiling $c/3$ only; see audit note below)*
+  - `quantum_preimage_grover_bits` = `384` *(capacity ceiling $c/2$ only; see audit note below)*
   - `grover_512key_bits` = `256` (vs `128` for 256-bit key)
+- **Security-Width Audit Note (exact rational reductions for actual output lengths $n < c$):**
+  - The Wolfram query above evaluated raw sponge-capacity ceilings ($c/2 = 384$, $c/3 = 256$), which apply only when squeezing $n \ge 768$ bits (XOF). For actual finite-width outputs $n < c = 768$, generic bounds are capped by $\min(n, c)$:
+    - **512-bit hash & 512-bit keyed MACs (`hx_hash512_*`, `hx_state_mac512`, `hx_file_mac512`, $n = 512$, $c = 768$):**
+      - Classical collision: $\min(n, c)/2 = 512/2 = \mathbf{256\text{ bits}}$
+      - Quantum Grover preimage: $\min(n, c)/2 = 512/2 = \mathbf{256\text{ bits}}$
+      - Quantum BHT collision: $\min(n, c)/3 = 512/3 = 170 + 2/3 \approx \mathbf{170.6\text{ bits}}$
+    - **256-bit envelope `Tag_B` (`hx_mac256_gOut`, $n = 256$, $c = 768$, 512-bit key):**
+      - Classical online single-frame forgery: $\mathbf{256\text{ bits}}$; classical tag collision: $\min(256, 768)/2 = \mathbf{128\text{ bits}}$
+      - Quantum Grover tag search: $\min(256, 768)/2 = \mathbf{128\text{ bits}}$; quantum BHT tag collision: $\min(256, 768)/3 = 256/3 = 85 + 1/3 \approx \mathbf{85.3\text{ bits}}$; quantum Grover key recovery: $512/2 = \mathbf{256\text{ bits}}$
+    - **256-bit unkeyed Shamir share seal (`sh_seal_share`, $n = 256$, $c = 768$):**
+      - Unkeyed integrity checksum ($\min(256, 768)/2 = 128$-bit classical collision / Grover preimage; $\min(256, 768)/3 \approx 85.3$-bit BHT collision); detects accidental bit-flips, not adversarial recomputation.
 - **Query 2 (`WolframLanguageEvaluator`):**
   ```wl
   Module[{a, b},

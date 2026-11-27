@@ -20,6 +20,7 @@ text tErrPadExhaust "AEGIS_HALT: OTP_PAD_EXHAUSTED\n"
 text tErrNonCanon "AEGIS_HALT: NON_CANONICAL_TAG_OR_FRAME\n"
 text tErrTamperA "AEGIS_HALT: DM127_UNCONDITIONAL_MAC_FAILED\n"
 text tErrTamperB "AEGIS_HALT: HELIX1024_MAC_FAILED\n"
+text tErrPolicy "AEGIS_HALT: MODE_POLICY_DOWNGRADE_REJECTED\n"
 text tErrFileTamper "AEGIS_HALT: FILE_OR_BINARY_TAMPERED\n"
 
 fn parseHexBytes dst edit uchar * hexSrc view uchar * nBytes ulong to void
@@ -47,8 +48,9 @@ for i ulong 8
 end
 end
 
-note Initialize armed vault.state in gState[0..160) for given padTotal (requires gKey loaded)
-fn state_init_mem padTotal ulong to void
+note Initialize armed vault.state in gState[0..160) for given padTotal and policy (requires gKey loaded)
+note policy (gState[6]): 0=IT_REQUIRED (it|cascade only; rejects pq downgrade), 1=it, 2=cascade, 3=pq
+fn state_init_mem padTotal ulong policy uchar to void
 for i ulong 160
   put gState i uchar 0
 end
@@ -58,6 +60,8 @@ put gState 2 uchar 83
 put gState 3 uchar 84
 put gState 4 uchar 1
 put gState 5 uchar 0
+put gState 6 policy
+put gState 7 uchar 0
 gState_put64 8 0
 gState_put64 16 0
 gState_put64 24 padTotal
@@ -65,6 +69,20 @@ hx_state_mac512
 for i ulong 64
   put gState add 96 i get gTmp64 i
 end
+end
+
+note Enforce vault mode policy (blocks P=NP wire downgrade from it/cascade to pq!)
+fn policy_allows_mode policy uchar mode uchar to ulong
+if eq policy POLICY_IT_REQUIRED
+  if or eq mode MODE_IT_ONLY eq mode MODE_CASCADE
+    ret 1
+  end
+  ret 0
+end
+if eq policy mode
+  ret 1
+end
+ret 0
 end
 
 note Verify gState[0..160) against gKey. Returns: 0 = ARMED, 1 = LATCHED_HALTED, -1 = TAMPERED
@@ -80,7 +98,7 @@ end
 if ne get gState 4 uchar 1
   ret -1
 end
-if or ne get gState 6 uchar 0 ne get gState 7 uchar 0
+if or gt get gState 6 uchar 3 ne get gState 7 uchar 0
   ret -1
 end
 hflag = get gState 5
@@ -343,11 +361,11 @@ if or eq mode MODE_CASCADE eq mode MODE_PQ_SPONGE
   zeroBytes gotTag 32
   zeroBytes expTag 32
   if ne okB 1
-    ret neg long EXIT_HALT_TAMPER
+    ret -177
   end
 else
   if ne check_gOut_zero32 tagBOff 1
-    ret neg long EXIT_HALT_TAMPER
+    ret -177
   end
 end
 ret 0
@@ -491,6 +509,14 @@ end
 put gOut 128 xor get gOut 128 uchar 1
 if ge aegis_open_core 160 0 256 0
   ret -6
+end
+note Probe 5: Flip 1 bit in wire Nonce (byte 40) MUST HALT!
+for i ulong 160
+  put gOut i get gFileBuf i
+end
+put gOut 40 xor get gOut 40 uchar 1
+if ge aegis_open_core 160 0 256 0
+  ret -7
 end
 zeroGlobalSecrets
 for i ulong 160

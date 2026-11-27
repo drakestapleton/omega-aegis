@@ -1,24 +1,25 @@
 # Lean 4 Machine-Checked Verification Receipt (`proof-check`)
 
 - **File:** `docs/proofs/OmegaAegisProof.lean`
-- **SHA-256:** `27acc65d4c94308f3bf214f8d026affe304fed267a1d413630c0f91f29a2d068`
+- **SHA-256:** `a25579a46fe3d2f5238b2feb691bc9ee9cf57cf6485430db9fb036b3d7b3fa5e`
 - **Lean Version:** `Lean (version 4.36.0, aarch64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)`
 - **Host:** DGX Spark Linux AArch64 (`taskset -c 0,1 nice -n 10 lean /tmp/OmegaAegisProof.lean`)
 - **Dependencies:** Zero Mathlib imports (100% self-contained Lean 4 core kernel proof)
 - **Exit Code:** `0` (`LEAN_EXIT=0`)
-- **Wall Time:** `7.989s` (`user 11.736s`, `sys 0.993s`)
+- **Wall Time:** `7.711s` (`user 12.254s`, `sys 0.324s`)
 - **Errors:** `0`
 - **Warnings:** `0`
 - **Soundness Audit:**
-  - `sorryAx`: **NONE** (`0/20` theorems)
-  - `native_decide` / `Lean.ofReduceBool` / `Lean.trustCompiler`: **NONE** (`0/20` theorems)
-  - All 20 theorems depend strictly on subsets of standard Lean 4 axioms (`[propext, Classical.choice, Quot.sound]`, with 2 axiom-free theorems and 4 depending only on `[propext]`).
+  - `sorryAx`: **NONE** (`0/22` theorems)
+  - `native_decide` / `Lean.ofReduceBool` / `Lean.trustCompiler`: **NONE** (`0/22` theorems)
+  - Source scan (`sorry|admit|axiom|native_decide|unsafe|implemented_by|extern`): comments only, `0` code occurrences.
+  - All 22 theorems depend strictly on subsets of standard Lean 4 axioms (`[propext, Classical.choice, Quot.sound]`, with 2 axiom-free theorems and 4 depending only on `[propext]`).
 
 ## Verbatim Output (`lean /tmp/OmegaAegisProof.lean`)
 
 ```text
 Lean (version 4.36.0, aarch64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)
-27acc65d4c94308f3bf214f8d026affe304fed267a1d413630c0f91f29a2d068  /tmp/OmegaAegisProof.lean
+a25579a46fe3d2f5238b2feb691bc9ee9cf57cf6485430db9fb036b3d7b3fa5e  /tmp/OmegaAegisProof.lean
 'OmegaAegisProof.otp_bijective' depends on axioms: [propext, Quot.sound]
 'OmegaAegisProof.otp_unique_key' depends on axioms: [propext, Quot.sound]
 'OmegaAegisProof.dm127_single_block_nonzero' depends on axioms: [propext, Quot.sound]
@@ -39,22 +40,24 @@ Lean (version 4.36.0, aarch64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246
 'OmegaAegisProof.halted_trace_never_releases' depends on axioms: [propext]
 'OmegaAegisProof.broken_vault_leaks_after_tamper' depends on axioms: [propext]
 'OmegaAegisProof.m127_lucas_lehmer_zero' depends on axioms: [propext]
+'OmegaAegisProof.m127_strict_decode_iff_canonical' depends on axioms: [propext, Classical.choice, Quot.sound]
+'OmegaAegisProof.policy_it_required_blocks_pq' depends on axioms: [propext, Classical.choice, Quot.sound]
 LEAN_EXIT=0
 
-real	0m7.989s
-user	0m11.736s
-sys	0m0.993s
+real	0m7.711s
+user	0m12.254s
+sys	0m0.324s
 ```
 
 ## Model-to-System Link & Scope Caveat
 
 The Lean 4 model proves mathematical properties of the explicit specification mirrored in `om/*.om`:
 1. `otp_bijective`, `otp_unique_key` → `om/50_aegis_vault.om` (`otp_xor_gOut`)
-2. `dm127_single_block_nonzero`, `single_bit_not_dvd_m127`, `AField.poly_roots_le_degree`, `horner_eq_estrin_mod`, `estrin_fault_detected` → `om/20_dm127_mac.om` (`dm127_mac_lane`, `dm127_eval_horner`, `dm127_eval_estrin`)
-3. `AField.shamir_t2_perfect_secrecy` → `om/40_shamir.om` (`shamir_split_key`, `shamir_combine_key`)
-4. `limb5_cols_lt_u64`, `limb5_mul_exact_mod_m127` → `om/10_m127_field.om` (`m127_mul`, 5-limb `(26,26,26,26,23)` representation including the Pass-2 overflow-carry guard)
-5. `odd_group_bijective`, `xorshift17_bijective`, `xorshift29_bijective`, `toffoli_involutive`, `helix1024_round_bijective` → `om/30_helix1024.om` (`hx_qmix`, `hx_permute`)
-6. `halt_latch_absorbing`, `pad_disjoint_monotonic`, `halted_trace_never_releases`, `broken_vault_leaks_after_tamper` (negative control proving non-vacuity) → `om/50_aegis_vault.om` & `om/60_cli.om` (`vault.state` sticky `HALT` latch & monotonic `pad_cursor`)
+2. `dm127_single_block_nonzero`, `single_bit_not_dvd_m127`, `AField.poly_roots_le_degree`, `horner_eq_estrin_mod`, `estrin_fault_detected` → `om/20_dm127_mac.om` (`dm127_lane_absorb`, `dm127_lane_finish`, `dm127_mac_gOut`)
+3. `AField.shamir_t2_perfect_secrecy` → `om/40_shamir.om` (`shamir_split_key`, `shamir_reconstruct`)
+4. `limb5_cols_lt_u64`, `limb5_mul_exact_mod_m127`, `m127_strict_decode_iff_canonical` → `om/10_m127_field.om` (`m127_mul`, `m127_reduce_full`, `m127_load16_strict`)
+5. `odd_group_bijective`, `xorshift17_bijective`, `xorshift29_bijective`, `toffoli_involutive`, `helix1024_round_bijective` → `om/30_helix1024.om` (`hx_qmix`, `hx_round`, `hx_permute`)
+6. `halt_latch_absorbing`, `pad_disjoint_monotonic`, `halted_trace_never_releases`, `broken_vault_leaks_after_tamper` (negative control proving non-vacuity), `policy_it_required_blocks_pq` → `om/50_aegis_vault.om` (`policy_allows_mode`, `aegis_open_hdr`, `aegis_open_verify`) & `om/60_cli.om` (`cmd_seal`, `cmd_open`, sticky `HALT` latch, monotonic `pad_cursor`)
 7. `m127_lucas_lehmer_zero` → kernel-checked 126-step Lucas-Lehmer primality witness for $M_{127} = 2^{127} - 1$.
 
 Note: Lean 4 verifies the mathematical model, NOT the `omc` compiler binary itself. Implementation fidelity between `om/*.om`, compiled ARM64 machine code, and the mathematical specification is verified independently across macOS Apple Silicon and DGX Spark Linux AArch64 in `tests/verify_aegis.py` against `tests/aegis_ref.py` (`docs/evidence/verification_results.json` and `docs/evidence/spark_verification_results.json`).
