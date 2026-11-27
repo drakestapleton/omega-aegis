@@ -116,6 +116,11 @@ zeroBytes exp 64
 if ne ok 1
   ret -1
 end
+padCur = gState_get64 16
+padTot = gState_get64 24
+if or gt padTot AEGIS_PAD_MAX gt padCur padTot
+  ret -1
+end
 if eq hflag uchar 1
   ret 1
 end
@@ -405,7 +410,7 @@ end
 
 note Mandatory Startup Self-Test (runs on every invocation before touching user data!)
 note Verifies: (1) M127 field + Fermat inverse, (2) OM-HELIX-1024 golden KATs,
-note (3) live CASCADE round-trip + 3 live 1-bit tamper probes (CT, Tag_A, Tag_B).
+note (3) live CASCADE round-trip + 4 live 1-bit tamper probes (CT, Tag_A, Tag_B, Nonce).
 fn aegis_boot_selftest_m127 to int
 a = new ulong 5 0
 b = new ulong 5 0
@@ -472,7 +477,7 @@ flen = aegis_seal_core MODE_CASCADE 1 0 8 16
 if ne flen 160
   ret -1
 end
-note Save sealed copy in gFileBuf[0..160) so we can run 4 independent checks
+note Save sealed copy in gFileBuf[0..160) so we can run 5 independent checks
 for i ulong 160
   put gFileBuf i get gOut i
 end

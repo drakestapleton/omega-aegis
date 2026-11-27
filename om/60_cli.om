@@ -392,6 +392,7 @@ if ne sv 0
   ret EXIT_HALT_TAMPER
 end
 if ne policy_allows_mode get gState 6 mode 1
+  latch_gState_arg 3
   printErr tErrPolicy
   ret EXIT_HALT_TAMPER
 end
@@ -429,21 +430,28 @@ for i ulong 32
   put gNonce i get n32 i
 end
 zeroBytes n32 32
-seq = add gState_get64 8 1
+curSeq = gState_get64 8
+if eq curSeq 0xffffffffffffffff
+  latch_gState_arg 3
+  printErr tErrReplay
+  ret EXIT_HALT_REPLAY
+end
+seq = add curSeq 1
 flen = aegis_seal_core mode seq padCur 0 ulong ptLen
 if lt flen 0
   latch_gState_arg 3
   printErr tErrPadExhaust
   ret EXIT_HALT_PAD_EXHAUST
 end
-if ne save_slab_arg 4 ulong flen 7 0
-  printErr tErrIo
-  ret EXIT_IO
-end
+note Persist updated monotonic seq & pad_cursor BEFORE emitting any ciphertext (prevents two-time pad on I/O failure!)
 gState_put64 8 seq
 gState_put64 16 add padCur needPad
 state_chain_gOut ulong flen
 if ne save_gState_arg 3 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+if ne save_slab_arg 4 ulong flen 7 0
   printErr tErrIo
   ret EXIT_IO
 end
@@ -854,12 +862,19 @@ printErr tUsage
 ret EXIT_USAGE
 end
 
+fn zeroAllSecrets to void
+dm127_clear_lane
+hx_clear
+shamir_clear_globals
+zeroGlobalSecrets
+end
+
 fn main to int
 cmd = new uchar 256 0
 d1 = dit 1
 aegis_boot_selftest
 if lt argcnt 2
-  zeroGlobalSecrets
+  zeroAllSecrets
   d0 = dit 0
   printErr tUsage
   ret EXIT_USAGE
@@ -870,7 +885,7 @@ if gt clen 0
   rc = dispatch_cmd cmd ulong clen
 end
 zeroBytes cmd 256
-zeroGlobalSecrets
+zeroAllSecrets
 d2 = dit 0
 ret rc
 end

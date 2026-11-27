@@ -7,6 +7,23 @@ global shCoeffs ulong 80
 global shShareBuf uchar 128
 global shXS ulong 16
 global shYS ulong 400
+global shExpectN ulong 1
+
+fn shamir_clear_globals to void
+for i ulong 80
+  put shCoeffs i 0
+end
+for i ulong 128
+  put shShareBuf i uchar 0
+end
+for i ulong 16
+  put shXS i 0
+end
+for i ulong 400
+  put shYS i 0
+end
+put shExpectN 0 0
+end
 
 text tErrShareTamper "AEGIS_HALT: SHARE_TAMPER_OR_INVALID\n"
 text tErrShareDup "AEGIS_HALT: SHARE_DUPLICATE_OR_MISMATCH\n"
@@ -207,6 +224,13 @@ if or lt nsh expectT gt nsh 16
 end
 if or eq xpt 0 gt xpt nsh
   ret -3
+end
+if eq si 0
+  put shExpectN 0 nsh
+else
+  if ne nsh get shExpectN 0
+    ret -8
+  end
 end
 for j ulong 8
   if ne get shShareBuf add 8 j uchar 0

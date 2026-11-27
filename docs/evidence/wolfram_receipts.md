@@ -67,6 +67,12 @@ Every mathematical constant, primality check, limb overflow bound, and security 
     - 64 B ($d = 6$): **245.66 bits**
     - 64 KiB ($d = 4,371$): **226.64 bits**
     - 1 MiB ($d = 69,907$): **218.64 bits**
+- **Envelope Block-Count & Single-Attempt ($q = 1$) Audit Note:**
+  - Receipts 2–3 evaluated $d = \lceil n/15 \rceil + 1$ for a bare payload plus one length block. In `om/20_dm127_mac.om` (`dm127_mac_gOut`), each `AEGS` envelope actually absorbs **5** blocks for the 72-byte header (`ceil(72/15)`), $\lceil \mathrm{adLen}/15 \rceil$ blocks for AD, $\lceil \mathrm{ctLen}/15 \rceil$ blocks for CT, and **2** domain/length sentinel blocks, so the exact polynomial degree is $d_{\mathrm{frame}} = 7 + \lceil \mathrm{adLen}/15 \rceil + \lceil \mathrm{ctLen}/15 \rceil$:
+    - Minimum frame (`adLen = 0, ctLen = 0`): $d_{\mathrm{frame}} = 7$ (vs $d = 6$ in Receipt 3; exact conservative forgery probability $\le (3 \cdot 7 / 2^{127})^2$).
+    - 64 B plaintext (`adLen = 0, ctLen = 64`): $d_{\mathrm{frame}} = 12$ (exact factor $2\times$ higher degree than $d = 6$, i.e. exactly 2 bits below Receipt 3's 245.66-bit conservative / 248.83-bit uniform figures).
+    - Maximum `omega-aegis` frame (`adLen = 4,096, ctLen = 65,536`): $d_{\mathrm{frame}} = 5 + 274 + 4,370 + 2 = 4,651$ (exact conservative forgery probability $\le (3 \cdot 4651 / 2^{127})^2$, strictly stronger than Receipt 3's 1 MiB bound of 218.64 bits and within $< 1$ bit of Receipt 3's 64 KiB bound of 226.64 bits since $4651 < 2 \cdot 4371$).
+  - Because `cmd_open` latches sticky `HALT` on the **first** failed verification attempt and advances `pad_cursor` monotonically (never reusing a pad slice), an adaptive attacker gets strictly $q = 1$ forgery attempt per pad slice, preserving the single-attempt bound.
 
 ---
 
@@ -195,7 +201,7 @@ Every mathematical constant, primality check, limb overflow bound, and security 
      "mac_kib" -> N[133232 / 1024, 5],
      "spk_kib" -> N[94524 / 1024, 5]}]
   ```
-- **Reply (matches committed `docs/evidence/verification_results.json` and `docs/evidence/spark_verification_results.json`):**
+- **Reply (initial baseline `dca1c98` prior to policy-guard & fail-closed hardening; see `docs/evidence/verification_results.json` and `docs/evidence/spark_verification_results.json` for current post-hardening `bench_raw` nanosecond receipts):**
   - MacBook Apple Silicon (`a64macos`, `133,232 B` = `130.11 KiB`):
     - `OM-HELIX-1024` 64 KiB hash: `21.043 MB/s` (`47.521 ns/B`, `3.114 ms`, `3,114,341 ns`)
     - `DM127-MAC` 64 KiB (2 lanes × Horner + Estrin = 4× evals): `39.035 MB/s` (`25.618 ns/B`, `1.679 ms`, `1,678,885 ns`)

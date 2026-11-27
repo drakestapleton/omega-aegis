@@ -34,16 +34,19 @@
        `halted_trace_never_releases`) + non-vacuity negative control (`broken_vault_leaks_after_tamper`).
     9. Lucas-Lehmer Residue Witness for Mersenne Prime M127 = 2^127 - 1 (`m127_lucas_lehmer_zero`),
        kernel-checked via certificate soundness without `native_decide`.
-   10. Strict Canonical 16-Byte `F_{M127}` Wire Decode (`m127_strict_decode_iff_canonical`) and
-       Vault Mode-Policy Downgrade Exclusion (`policy_it_required_blocks_pq`) matching
-       `m127_load16_strict` (`om/10_m127_field.om`) and `policy_allows_mode` (`om/50_aegis_vault.om`).
+   10. Strict Canonical 16-Byte `F_{M127}` Wire Decode (`m127_strict_decode_iff_canonical`),
+       Vault Mode-Policy Downgrade Exclusion (`policy_it_required_blocks_pq`),
+       Monotonic `u64` Sequence Non-Wraparound (`seq_u64_step_strict_mono`), and
+       Checked `i63` Decimal Parser Overflow Exclusion (`parse_dec_u63_step_safe`) matching
+       `om/10_m127_field.om`, `om/50_aegis_vault.om`, `om/60_cli.om`, and `om/00_common.om`.
 
   Model-to-system link:
     - 5-limb (26,26,26,26,23) formula & strict canonical decode match `om/10_m127_field.om` (`m127_mul`, `m127_load16_strict`).
     - Horner & Estrin evaluators match `om/20_dm127_mac.om` (`dm127_lane_absorb`, `dm127_lane_finish`, `dm127_mac_gOut`).
     - OM-HELIX-1024 round matches `om/30_helix1024.om` (`hx_qmix`, `hx_round`).
     - Shamir secret sharing matches `om/40_shamir.om` (`shamir_split_key`, `shamir_reconstruct`).
-    - Fail-stop latch, mode-policy downgrade guard & monotonic pad cursor match `om/50_aegis_vault.om` (`policy_allows_mode`, `aegis_open_hdr`, `aegis_open_verify`) and `om/60_cli.om` (`cmd_seal`, `cmd_open`).
+    - Fail-stop latch, mode-policy downgrade guard, `u64` seq guard & monotonic pad cursor match `om/50_aegis_vault.om` (`policy_allows_mode`, `aegis_open_hdr`, `aegis_open_verify`) and `om/60_cli.om` (`cmd_seal`, `cmd_open`).
+    - Decimal parser non-overflow guard matches `om/00_common.om` (`parseDecU64`).
 -/
 
 namespace OmegaAegisProof
@@ -1621,6 +1624,25 @@ theorem policy_it_required_blocks_pq (policy mode : Nat)
   · simp only [decide_eq_true_eq] at hallow
     omega
 
+/-- Guarding `cur < 2^64 - 1` (`0xffffffffffffffff`) before `add cur 1` in `cmd_seal`
+    (`om/60_cli.om`) guarantees strict `u64` monotonicity with zero wraparound to `0`. -/
+theorem seq_u64_step_strict_mono (cur : Nat) (h : cur < 2 ^ 64 - 1) :
+    (cur + 1) % 2 ^ 64 = cur + 1 ∧ cur < (cur + 1) % 2 ^ 64 := by
+  have hlt : cur + 1 < 2 ^ 64 := by omega
+  rw [Nat.mod_eq_of_lt hlt]
+  omega
+
+/-- Guarding `v ≤ 922337203685477580` and `(v = 922337203685477580 → d ≤ 7)` in `parseDecU64`
+    (`om/00_common.om`) guarantees `v * 10 + d < 2^63` (zero `u64` wraparound and zero signed `trap 5`). -/
+theorem parse_dec_u63_step_safe (v d : Nat)
+    (hd : d ≤ 9) (hv : v ≤ 922337203685477580) (hedge : v = 922337203685477580 → d ≤ 7) :
+    v * 10 + d < 2 ^ 63 := by
+  by_cases heq : v = 922337203685477580
+  · have hd7 := hedge heq
+    subst heq
+    omega
+  · omega
+
 /-! ## Axiom Audit (Zero `sorry`, Zero `native_decide`, Standard Axioms Only) -/
 
 #print axioms otp_bijective
@@ -1645,5 +1667,7 @@ theorem policy_it_required_blocks_pq (policy mode : Nat)
 #print axioms m127_lucas_lehmer_zero
 #print axioms m127_strict_decode_iff_canonical
 #print axioms policy_it_required_blocks_pq
+#print axioms seq_u64_step_strict_mono
+#print axioms parse_dec_u63_step_safe
 
 end OmegaAegisProof

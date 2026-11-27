@@ -286,11 +286,23 @@ end
 for i ulong 32
   put gTmp32 i uchar 0
 end
+for i ulong 160
+  put gState i uchar 0
+end
+for i ulong 4096
+  put gAd i uchar 0
+end
 for i ulong 65536
   put gMsg i uchar 0
 end
+for i ulong 70144
+  put gOut i uchar 0
+end
 for i ulong 131072
   put gPad i uchar 0
+end
+for i ulong 262144
+  put gFileBuf i uchar 0
 end
 sc = scrub 512
 end
@@ -307,6 +319,7 @@ end
 ret true
 end
 
+note Strict non-negative decimal parser in [0, 2^63 - 1]; rejects overflow & avoids checked-cast trap 5
 fn parseDecU64 buf view uchar * n ulong to long
 if or eq n 0 gt n 20
   ret -1
@@ -318,7 +331,10 @@ for i ulong n bound 20
     ret -1
   end
   d = ulong sub c 48
-  if gt v 1844674407370955161
+  if gt v 922337203685477580
+    ret -1
+  end
+  if and eq v 922337203685477580 gt d 7
     ret -1
   end
   v = add mul v 10 d

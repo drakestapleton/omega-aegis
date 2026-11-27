@@ -89,6 +89,11 @@ def main():
         report["tests"]["self_test_and_fault_probe"] = "PASS (self-test rc=0, fault-probe trap8 rc=108)"
         print("[1/7] PASS: boot self-test (rc=0) & live Horner!=Estrin fault-probe (trap 8 rc=108)")
 
+        # Capture unthrottled native benchmark BEFORE the 5,432-spawn tamper torture heats the SoC
+        b_res = run_bin("bench")
+        assert b_res.returncode == 0
+        bench_line = b_res.stdout.decode().strip()
+
         # 2. Cross-oracle bit-exact parity for OM-HELIX-1024 512-bit hash
         rng = random.Random(0xAE615001)
         hash_lens = [0, 1, 2, 3, 14, 15, 16, 31, 32, 33, 63, 64, 65, 1024, 65536]
@@ -321,8 +326,86 @@ def main():
         assert run_bin("init", s_st2, key_f, pad_f, "pq").returncode == 0
         assert run_bin("seal", "pq", s_st2, key_f, pad_f, big_f, c2_f).returncode == 3
 
-        report["tests"]["state_machine_failsafes"] = "PASS (replay=79, sticky_halt=78, pad_reuse=79, pad_exhaust=80, noncanon_4x=81, downgrade_3x=77, tagB=77, oversize_failclosed=3)"
-        print("[5/7] PASS: Fail-stop state machine (replay, sticky latch, pad reuse, pad exhaustion, 4x non-canonical M127/topbit, 3x P=NP downgrade reject, oversize fail-closed)")
+        # cmd_seal RO-state fail-closed test: state MUST commit BEFORE emitting ciphertext (zero two-time pad!)
+        ro_st = os.path.join(tmp, "sm_ro.state")
+        ro_ct = os.path.join(tmp, "sm_ro.aegs")
+        assert run_bin("init", ro_st, key_f, pad_f, "it").returncode == 0
+        os.chmod(ro_st, 0o444)
+        try:
+            ro_r = run_bin("seal", "it", ro_st, key_f, pad_f, m1_in, ro_ct)
+            assert ro_r.returncode == 3, f"RO state seal expected 3, got {ro_r.returncode}"
+            assert not os.path.exists(ro_ct), "Ciphertext emitted despite failed vault.state commit (two-time-pad risk!)"
+        finally:
+            os.chmod(ro_st, 0o600)
+
+        # cmd_seal seq == u64::MAX wraparound rejection -> MUST exit 79, latch HALT, write 0 bytes
+        maxseq_st = os.path.join(tmp, "sm_maxseq.state")
+        maxseq_ct = os.path.join(tmp, "sm_maxseq.aegs")
+        assert run_bin("init", maxseq_st, key_f, pad_f).returncode == 0
+        ms_raw = bytearray(open(maxseq_st, "rb").read())
+        struct.pack_into("<Q", ms_raw, 8, (1 << 64) - 1)
+        ms_raw[96:160] = ref.hx_state_mac512(key_bytes, bytes(ms_raw[:96]))
+        open(maxseq_st, "wb").write(ms_raw)
+        msr = run_bin("seal", "cascade", maxseq_st, key_f, pad_f, m1_in, maxseq_ct)
+        assert msr.returncode == 79 and not os.path.exists(maxseq_ct) and open(maxseq_st, "rb").read()[5] == 1
+
+        # cmd_seal policy downgrade MUST also latch sticky HALT (exit 77 -> follow-up exit 78)
+        spol_st = os.path.join(tmp, "sm_spol.state")
+        spol_ct = os.path.join(tmp, "sm_spol.aegs")
+        assert run_bin("init", spol_st, key_f, pad_f).returncode == 0
+        spr = run_bin("seal", "pq", spol_st, key_f, pad_f, m1_in, spol_ct)
+        assert spr.returncode == 77 and not os.path.exists(spol_ct) and open(spol_st, "rb").read()[5] == 1
+        assert run_bin("seal", "cascade", spol_st, key_f, pad_f, m1_in, spol_ct).returncode == 78
+
+        # state_verify_mem structural bound check (corrupt padCursor > padTotal with valid MAC -> reject 77)
+        badcur_st = os.path.join(tmp, "sm_badcur.state")
+        assert run_bin("init", badcur_st, key_f, pad_f).returncode == 0
+        bc_raw = bytearray(open(badcur_st, "rb").read())
+        struct.pack_into("<Q", bc_raw, 16, 131073)
+        bc_raw[96:160] = ref.hx_state_mac512(key_bytes, bytes(bc_raw[:96]))
+        open(badcur_st, "wb").write(bc_raw)
+        assert run_bin("seal", "cascade", badcur_st, key_f, pad_f, m1_in, c2_f).returncode == 77
+
+        # parseDecU64 boundary suite (2^63 - 1, 2^63, 2^64 - 1, 2^64 + 3, 10^20 - 1) -> clean exit 2 (NO trap 5, NO wrap!)
+        for bad_num in ["9223372036854775807", "9223372036854775808", "18446744073709551615", "18446744073709551619", "99999999999999999999"]:
+            npf = os.path.join(tmp, f"badnum_{bad_num}.pad")
+            bnr = run_bin("padgen", npf, bad_num)
+            assert bnr.returncode == 2 and not os.path.exists(npf), f"parseDecU64 failed on {bad_num}: rc={bnr.returncode}"
+
+        # Non-zero Associated Data (AD) parity (1..4096 B, incl. max 69,768 B frame) + AD flip + AD/CT boundary shift!
+        for ad_len, ct_len in [(1, 1), (15, 15), (16, 16), (4096, 65536)]:
+            ad_b = bytes((i * 7 + 1) & 0xff for i in range(ad_len))
+            pt_b = bytes((i * 13 + 3) & 0xff for i in range(ct_len))
+            env_ad = ref.aegis_seal_ref(2, 1, 0, key_bytes, pad_bytes, b"\xaa" * 32, ad_b, pt_b)
+            ef_ad = os.path.join(tmp, f"ad_{ad_len}_{ct_len}.aegs")
+            of_ad = os.path.join(tmp, f"ad_{ad_len}_{ct_len}.out")
+            rs_ad = os.path.join(tmp, f"ad_{ad_len}_{ct_len}.state")
+            open(ef_ad, "wb").write(env_ad)
+            assert run_bin("init", rs_ad, key_f, pad_f).returncode == 0
+            assert run_bin("open", rs_ad, key_f, pad_f, ef_ad, of_ad).returncode == 0
+            assert open(of_ad, "rb").read() == pt_b
+            # 1-bit flip in AD -> MUST HALT with 0 plaintext leaked
+            mut_ad = bytearray(env_ad)
+            mut_ad[72] ^= 1
+            open(ef_ad, "wb").write(mut_ad)
+            assert run_bin("init", rs_ad, key_f, pad_f).returncode == 0
+            os.remove(of_ad)
+            assert run_bin("open", rs_ad, key_f, pad_f, ef_ad, of_ad).returncode == 77
+            assert not os.path.exists(of_ad) and open(rs_ad, "rb").read()[5] == 1
+            # AD/CT boundary shift (same total bytes!) -> MUST HALT with 0 plaintext leaked
+            mut_sh = bytearray(env_ad)
+            struct.pack_into("<QQ", mut_sh, 24, ad_len - 1, ct_len + 1)
+            open(ef_ad, "wb").write(mut_sh)
+            assert run_bin("init", rs_ad, key_f, pad_f).returncode == 0
+            assert run_bin("open", rs_ad, key_f, pad_f, ef_ad, of_ad).returncode in (77, 81)
+            assert not os.path.exists(of_ad) and open(rs_ad, "rb").read()[5] == 1
+
+        report["tests"]["state_machine_failsafes"] = (
+            "PASS (replay=79, sticky_halt=78, pad_reuse=79, pad_exhaust=80, noncanon_4x=81, "
+            "downgrade_open_3x=77, downgrade_seal_latch=77->78, ro_state_no_2tp=3, seq_u64max=79, "
+            "bad_padcur=77, parseDecU64_5x=2, ad_4x_flip_shift=PASS, tagB=77, oversize_failclosed=3)"
+        )
+        print("[5/7] PASS: Fail-stop state machine (replay, sticky latch, pad reuse/exhaust, 4x non-canon M127, 4x P=NP downgrade, RO-state no-2TP, seq u64::MAX, parseDecU64 5x, AD 1..4096B parity+flip+shift)")
 
         # 6. Binary anti-virus self-seal + Shamir (3, 5) threshold secret sharing
         bin_copy = os.path.join(tmp, "omega-aegis-copy")
@@ -380,9 +463,40 @@ def main():
             mut[96:128] = ref.hx_sponge(0x5348414d495206, bytes(mut[:96]), 0x4c, 32)
             open(tampered_sh, "wb").write(mut)
             assert run_bin("combine", "3", rec_f, tampered_sh, shares[1], shares[2]).returncode == 82
+        # Mismatched total-shares header byte `n` across shares WITH recomputed valid unkeyed seal -> MUST reject (82)!
+        mut_n = bytearray(sh_orig)
+        mut_n[6] = 6
+        mut_n[96:128] = ref.hx_sponge(0x5348414d495206, bytes(mut_n[:96]), 0x4c, 32)
+        open(tampered_sh, "wb").write(mut_n)
+        if os.path.exists(rec_f):
+            os.remove(rec_f)
+        assert run_bin("combine", "3", rec_f, shares[1], tampered_sh, shares[2]).returncode == 82
+        assert not os.path.exists(rec_f)
+        # Max Shamir (16, 16) split & combine parity
+        sh16_pfx = os.path.join(tmp, "share16")
+        assert run_bin("split", "16", "16", key_f, sh16_pfx).returncode == 0
+        sh16_list = [f"{sh16_pfx}.{i}" for i in range(1, 17)]
+        assert run_bin("combine", "16", rec_f, *sh16_list).returncode == 0
+        assert open(rec_f, "rb").read() == key_bytes
+        # Exact 262,144 B file boundary (hash + seal-file + verify-file) & 262,145 B oversize fail-closed (rc=3)
+        f256 = os.path.join(tmp, "exact256k.bin")
+        f256p1 = os.path.join(tmp, "over256k.bin")
+        man256 = os.path.join(tmp, "exact256k.agmf")
+        d256 = bytes((i * 31) & 0xff for i in range(262144))
+        open(f256, "wb").write(d256)
+        open(f256p1, "wb").write(d256 + b"X")
+        rh256 = run_bin("hash", f256)
+        assert rh256.returncode == 0 and rh256.stdout.decode().strip() == ref.hx_hash512(d256).hex()
+        assert run_bin("hash", f256p1).returncode == 3
+        assert run_bin("seal-file", key_f, f256, man256).returncode == 0
+        assert run_bin("verify-file", key_f, f256, man256).returncode == 0
+        assert run_bin("seal-file", key_f, f256p1, man256).returncode == 3
 
-        report["tests"]["self_binary_and_shamir"] = f"PASS (self-binary 10/10 1-bit patches caught, manifest 5/5 caught, Shamir C(5,3)={subsets_ok}/10 exact, 7/7 share bit-flips + 2/2 non-canonical M127 shares caught)"
-        print(f"[6/7] PASS: Self-binary anti-virus manifest ({len(bin_orig)} B, 10/10 patches caught) & Shamir (3,5) ({subsets_ok}/10 subsets exact, 9/9 share tampers/noncanon caught)")
+        report["tests"]["self_binary_and_shamir"] = (
+            f"PASS (self-binary 10/10 patches + manifest 5/5 + 256KiB boundary/oversize, "
+            f"Shamir C(5,3)={subsets_ok}/10 + (16,16) exact, 7/7 flips + 2/2 non-canon M127 + mismatched-n caught)"
+        )
+        print(f"[6/7] PASS: Self-binary manifest ({len(bin_orig)} B, 10/10 patches, 256KiB exact/+1B) & Shamir (3,5)/(16,16) (10/10 subsets + 10/10 share tampers/noncanon/mismatch-n caught)")
 
         # 7. Cryptanalytic Verification of OM-HELIX-1024: Round Invertibility + Strict Avalanche Criterion (SAC)
         inv_ok = 0
@@ -426,11 +540,6 @@ def main():
                 entry["max_bit_pct"] = round(max_p, 2)
                 assert 49.0 <= avg_pct <= 51.0, f"SAC bias at 24 rounds: {avg_pct}%"
             sac_results[f"rounds_{n_rounds}"] = entry
-
-        # Native benchmark capture
-        b_res = run_bin("bench")
-        assert b_res.returncode == 0
-        bench_line = b_res.stdout.decode().strip()
 
         report["tests"]["helix1024_cryptanalysis"] = {
             "round_invertibility_trials": f"{inv_ok}/500 exact",

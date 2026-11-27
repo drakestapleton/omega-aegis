@@ -4,14 +4,14 @@
 > Modern security relies on computational assumptions (SHA-2, AES, RSA, ECC, lattices) inside complex C/OpenSSL stacks full of memory-safety bugs. If a future quantum computer scales up, public-key crypto breaks; if **$P = NP$** ever proves true, **every** computational hash and short-key cipher on Earth — including SHA-256, SHA-3, AES-256, and any new short-key cipher we invent — breaks simultaneously.
 >
 > **`omega-aegis`** is a **strictly local, zero-SHA, zero-AES, zero-ChaCha, zero-RSA/ECC, zero-C, zero-libc, zero-heap** sovereign cryptographic and fail-stop engine built from scratch in pure seeded **Omega (`om2`)**, backed by **Wolfram mathematical receipts** and **Lean 4 machine-checked proofs**. It separates what mathematics can prove unconditionally from what relies on computational hardness:
-> 1. **Layer 1 (`IT-CORE` — Unconditional / Survives BOTH Quantum AND $P = NP$):** Vernam One-Time Pad confidentiality ($I(M; C) = 0$) + **Dual-Mersenne-127 (`DM127-MAC`)** universal polynomial authentication over the prime field $\mathbb{F}_{2^{127}-1}$ (deterministic **100.000% catch** on any single-block 1-bit flip; $\le 2^{-218}$ to $2^{-248}$ adaptive forgery bound even against an omniscient $P = NP$ + infinite-quantum adversary) + unconditional **Shamir $(t, n)$ secret sharing** over $\mathbb{F}_{2^{127}-1}$.
-> 2. **Layer 2 (`OM-HELIX-1024` — Sovereign Original Post-Quantum Sponge):** A clean-sheet, non-NIST, zero-table **1024-bit 4-strand braided permutation** ($r = 256$ b, $c = 768$ b, 24 rounds, 512-bit key, odd-group bilinear law $a \odot b = a + b + 2ab \bmod 2^{64}$ + downward xorshift + cross-strand Toffoli involution + Wolfram fifth-root-of-prime round constants). Under $P \neq NP$, its finite-output targets are bounded strictly by $\min(n, c)$: for **512-bit hashes/MACs** ($n = 512, c = 768$), $\min(n, c)/2 = 256$-bit classical collision & Grover preimage resistance, $\min(n, c)/3 \approx 170.6$-bit quantum BHT collision resistance, and $256$-bit Grover key recovery; for **256-bit envelope `Tag_B`** ($n = 256, c = 768$), $256$-bit online forgery, $128$-bit Grover ($\min(n, c)/2$), and $\approx 85.3$-bit BHT ($\min(n, c)/3$). Capacity $c = 768$ supports up to $c/2 = 384$-bit classical/Grover and $c/3 = 256$-bit BHT only for $\ge 768$-bit XOF outputs.
-> 3. **Layer 3 (`HALT-SEAL` — 1-Bit Tamper → Total System Halt):** Every invocation starts with a mandatory boot self-test (`M127` + Fermat inversion + golden `OM-HELIX-1024` KATs + 4 live 1-bit tamper probes across ciphertext, wire nonce, `Tag_A`, and `Tag_B`). Every `DM127-MAC` runs **dual redundant algebraic evaluators** (Horner AND Even/Odd Estrin) to trap CPU/RAM bit-flip faults (`trap 8` / exit `108`). `vault.state` pins a mode policy byte (`gState[6]`, default `IT_REQUIRED`) blocking $P = NP$ wire downgrade to `pq`, persists monotonic `seq` + `pad_cursor` before releasing plaintext, and any 1-bit flip in an envelope, header, wire nonce, tag, state file, share, or sealed binary **releases 0 bytes of plaintext**, **scrubs RAM (`dit 1` + `scrub 512`)**, and **trips a sticky `HALT` latch** in `vault.state` refusing all future operations until an explicit fresh-key recovery ceremony.
+> 1. **Layer 1 (`IT-CORE` — Unconditional / Survives BOTH Quantum AND $P = NP$):** Vernam One-Time Pad confidentiality ($I(M; C) = 0$) + **Dual-Mersenne-127 (`DM127-MAC`)** universal polynomial authentication over the prime field $\mathbb{F}_{2^{127}-1}$ (deterministic **100.000% catch** on any single-block 1-bit flip; single-attempt $q = 1$ forgery probability $\le (3 d_{\mathrm{frame}} / 2^{127})^2$ enforced by sticky `HALT`, with $d_{\mathrm{frame}} = 7 + \lceil \mathrm{adLen}/15 \rceil + \lceil \mathrm{ctLen}/15 \rceil \le 4,651$, strictly better than $2^{-225}$ conservative / $2^{-229}$ uniform across all supported frames up to 64 KiB + 4 KiB AD even against an omniscient $P = NP$ + infinite-quantum adversary) + unconditional **Shamir $(t, n)$ secret sharing** over $\mathbb{F}_{2^{127}-1}$.
+> 2. **Layer 2 (`OM-HELIX-1024` — Sovereign Original Post-Quantum Sponge):** A clean-sheet, non-NIST, zero-table **1024-bit 4-strand braided permutation** ($r = 256$ b, $c = 768$ b, 24 rounds, 512-bit key, odd-group bilinear law $a \odot b = a + b + 2ab \bmod 2^{64}$ + downward xorshift + cross-strand Toffoli involution + Wolfram fifth-root-of-prime round constants). Under $P \neq NP$, its finite-output targets are bounded strictly by $\min(n, c)$: for **512-bit hashes/MACs** ($n = 512, c = 768$), $\min(n, c)/2 = 256$-bit classical collision & Grover preimage resistance, $\min(n, c)/3 = 512/3 \approx 170.6$-bit quantum BHT collision resistance, and $256$-bit Grover key recovery; for **256-bit envelope `Tag_B`** ($n = 256, c = 768$), $256$-bit online forgery, $128$-bit Grover ($\min(n, c)/2$), and $\approx 85.3$-bit BHT ($\min(n, c)/3$). Capacity $c = 768$ supports up to $c/2 = 384$-bit classical/Grover and $c/3 = 256$-bit BHT only for $\ge 768$-bit XOF outputs.
+> 3. **Layer 3 (`HALT-SEAL` — 1-Bit Tamper → Total System Halt):** Every invocation starts with a mandatory boot self-test (`M127` + Fermat inversion + golden `OM-HELIX-1024` KATs + 4 live 1-bit tamper probes across ciphertext, wire nonce, `Tag_A`, and `Tag_B`). Every `DM127-MAC` runs **dual redundant algebraic evaluators** (Horner AND Even/Odd Estrin) to trap CPU/RAM bit-flip faults (`trap 8` / exit `108`). `vault.state` pins a mode policy byte (`gState[6]`, default `IT_REQUIRED`) blocking $P = NP$ wire downgrade to `pq`, guards `seq` against `u64::MAX` wraparound, commits monotonic `seq` + `pad_cursor` to `vault.state` **before** emitting any ciphertext (`cmd_seal`) or plaintext (`cmd_open`) so I/O failures can never cause a two-time pad, and any 1-bit flip in an envelope, header, AD, wire nonce, tag, state file, share, or sealed binary **releases 0 bytes of plaintext**, **zeroes all global secret buffers (`dit 1` + `scrub 512`)**, and **trips a sticky `HALT` latch** in `vault.state` refusing all future operations until an explicit fresh-key recovery ceremony.
 
 - **Distribution Scope:** **STRICTLY LOCAL** (zero remotes configured; never pushed to GitHub or Interplane per standing crypto policy).
 - **Platforms Verified:**
-  - **macOS Apple Silicon (`a64macos`):** `bin/omega-aegis-macos` (`133,232 B` native ARM64 Mach-O, `sha256: 7bb4f64d...`, compiled by `~/.local/bin/omc`)
-  - **DGX Spark Linux AArch64 (`a64linux`, Cortex-X925 `CPU 7`):** `95,624 B` static ELF (`sha256: 9e0aa674...`, zero libc, zero dynamic linker, compiled by `seed/out/omc` `sha256: 28fca13d...`)
+  - **macOS Apple Silicon (`a64macos`):** `bin/omega-aegis-macos` (`133,232 B` native ARM64 Mach-O, `sha256: 0f82ccbf...`, compiled by `~/.local/bin/omc`)
+  - **DGX Spark Linux AArch64 (`a64linux`, Cortex-X925 `CPU 7`):** `96,892 B` static ELF (`sha256: e7a9ce9c...`, zero libc, zero dynamic linker, compiled by `seed/out/omc` `sha256: 28fca13d...`)
 - **Verification Status:** `VERIFIED` (host native Apple Silicon + DGX Spark Grace AArch64 + clean-room Python bit-exact parity + Wolfram receipts + Lean 4 proofs).
 
 ---
@@ -24,7 +24,7 @@ Before trusting any cryptographic claim, inspect what mathematics actually guara
 |---|---|---|---|
 | **Classical Attacker** | **Unconditionally Unbreakable** (Shannon + Carter-Wegman) | **Unconditionally Unbreakable** (Layer 1 alone suffices) | 512-bit hash: **256-bit** collision ($\min(n,c)/2$), 512-bit key; 256-bit `Tag_B`: 256-bit online forgery / 128-bit tag collision *(subject to external cryptanalysis)* |
 | **Large Quantum Computer (Shor + Grover + BHT)** | **Unconditionally Unbreakable** (0 quantum speedup possible) | **Unconditionally Unbreakable** (Layer 1 alone suffices) | 512-bit hash: **256-bit** Grover preimage & key ($\min(n,c)/2$), **170.6-bit** BHT collision ($\min(n,c)/3$); 256-bit `Tag_B`: **128-bit** Grover / **85.3-bit** BHT *(under $P \neq NP$; $c/2=384$ / $c/3=256$ only for $\ge 768$-bit XOF)* |
-| **$P = NP$ Oracle (All One-Way Functions Dead)** | **UNCONDITIONALLY SURVIVES** (requires physical TRNG pad; default vault policy blocks `pq` wire downgrade) | **UNCONDITIONALLY SURVIVES** (Layer 2 falls, Layer 1 still holds with 0-bit leakage & $\le 2^{-218}$ forgery bound; vault policy blocks `pq` wire downgrade) | **BREAKS** (Shannon 1949 / Impagliazzo 1995: NO short-key cipher or hash can survive $P = NP$) |
+| **$P = NP$ Oracle (All One-Way Functions Dead)** | **UNCONDITIONALLY SURVIVES** (requires physical TRNG pad; default vault policy blocks `pq` wire downgrade) | **UNCONDITIONALLY SURVIVES** (Layer 2 falls, Layer 1 still holds with 0-bit leakage & $< 2^{-225}$ conservative $q=1$ forgery bound; vault policy blocks `pq` wire downgrade) | **BREAKS** (Shannon 1949 / Impagliazzo 1995: NO short-key cipher or hash can survive $P = NP$) |
 | **Pad Requirement** | `64 B + len(M)` single-use pad per message | `64 B + len(M)` single-use pad + 64 B key | 64 B key only (no pad) |
 | **Any Single 1-Bit Flip** | **100% Deterministic HALT** + sticky latch | **100% Deterministic HALT** + sticky latch | **HALT** + sticky latch |
 
@@ -49,13 +49,15 @@ All numbers below were measured directly on hardware; unit conversions for the W
 | `PQ-SPONGE` Envelope (37 B msg → 173 B: hdr, nonce, CT, zero Tag_A, Tag_B) | **1,384 / 1,384** | **1,384 (100.00%)** | **0** | **1,384 / 1,384** |
 | `vault.state` File (160 B, incl. policy byte `gState[6]`) | **1,280 / 1,280** | **1,280 (100.00%)** | **0** | N/A (state rejected) |
 | Non-Canonical `Tag_A` Boundary Suite (Lane 1 & 2 top-bit + exact $M_{127} = 2^{127}-1$) | **4 / 4** | **4 (`exit 81`)** | **0** | **4 / 4** |
-| $P = NP$ Wire Downgrade Attack (`pq` frame with real `master.key` → default/`cascade`/`it` vault) | **3 / 3** | **3 (`exit 77`)** | **0** | **3 / 3** |
-| Self-Binary Anti-Virus Manifest (`omega-aegis`) | 10 offsets + 5 manifest offsets | **15 / 15 (100.00%)** | N/A | N/A (`exit 77`) |
-| Shamir `(3, 5)` Shares (128 B each) | 7 bit-flips + 2 non-canonical $M_{127}$ w/ recomputed seal + dup + under-threshold | **11 / 11 (100.00%)** | **0** | N/A (`exit 82` / `2`) |
+| $P = NP$ Downgrade (`open` 3× forged `pq` + `seal` downgrade latch) | **4 / 4** | **4 (`exit 77`)** | **0** | **4 / 4** |
+| Non-Zero AD (`1..4096 B`, max `69,768 B` frame) Parity, AD Flip & AD/CT Shift | **4 valid + 8 attacks** | **8 / 8 (`exit 77`/`81`)** | **0** | **8 / 8** |
+| State Commit-Before-Emit (RO-state no-2TP), `seq = u64::MAX`, Corrupt `padCursor`, `parseDecU64` 5× | **8 / 8** | **8 / 8 (`exit 3`/`79`/`77`/`2`)** | **0** | Latched on `seq`/downgrade |
+| Self-Binary Anti-Virus Manifest (`omega-aegis`) + 256 KiB Exact/+1 B | 10 offsets + 5 manifest + 256 KiB | **17 / 17 (100.00%)** | N/A | N/A (`exit 77`/`3`) |
+| Shamir `(3, 5)` & `(16, 16)` Shares (128 B each) | 7 bit-flips + 2 non-canonical $M_{127}$ + mismatched `n` (w/ recomputed seal) + dup + under-threshold | **12 / 12 (100.00%)** | **0** | N/A (`exit 82` / `2`) |
 | Live Horner ≠ Estrin CPU Fault Probe | 1-bit internal ALU fault | **1 / 1 (`trap 8`, `exit 108`)** | **0** | Hardware fail-stop |
 
 ### 2. Cross-Platform Measured Performance (Pure Scalar OM-2 Under `dit 1`, Zero C / Zero SIMD)
-- **Wolfram-converted baseline** ([`docs/evidence/wolfram_receipts.md`](docs/evidence/wolfram_receipts.md), Receipt 7):
+- **Wolfram-converted initial baseline (`dca1c98`)** ([`docs/evidence/wolfram_receipts.md`](docs/evidence/wolfram_receipts.md), Receipt 7):
 
 | Operation | Apple Silicon MacBook (`a64macos`) | DGX Spark Cortex-X925 `CPU 7` (`a64linux`) |
 |---|---:|---:|
@@ -63,9 +65,9 @@ All numbers below were measured directly on hardware; unit conversions for the W
 | **`DM127-MAC` 64 KiB (2 lanes × Horner+Estrin = 4× evals)** | `39.035 MB/s` (`25.618 ns/B`, `1,678,885 ns`) | **`46.433 MB/s`** (`21.536 ns/B`, `1,411,410 ns`) |
 | **Full `CASCADE` AEAD (4 KiB: OTP + Helix + Dual DM127 + HelixMAC)** | `7.7580 MB/s` (`527,968 ns`) | **`11.040 MB/s`** (`371,022 ns`) |
 
-- **Post-hardening verbatim `bench_raw` receipts** (`95,624 B` Spark static ELF / `133,232 B` macOS Mach-O):
-  - **DGX Spark (`docs/evidence/spark_verification_results.json`):** `helix1024_64k_ns=2172565`, `dm127_64k_ns=1404722`, `cascade_4k_ns=370923`
-  - **MacBook standalone idle (`./bin/omega-aegis-macos bench`):** `helix1024_64k_ns=3629244`, `dm127_64k_ns=1849114`, `cascade_4k_ns=586524` *(note: `docs/evidence/verification_results.json` captured `15509263 / 25777698 / 2459268 ns` immediately following the 5,432-spawn torture run under MacBook thermal load)*
+- **Current post-hardening verbatim `bench_raw` receipts** (`96,892 B` Spark static ELF / `133,232 B` macOS Mach-O, captured before torture loop):
+  - **DGX Spark (`docs/evidence/spark_verification_results.json`):** `helix1024_64k_ns=2168815`, `dm127_64k_ns=1406837`, `cascade_4k_ns=370490`
+  - **MacBook Apple Silicon (`docs/evidence/verification_results.json`):** `helix1024_64k_ns=3958286`, `dm127_64k_ns=1597052`, `cascade_4k_ns=521976`
 
 ### 3. `OM-HELIX-1024` Strict Avalanche Criterion (256 trials × 1,024 bits)
 - Exact Round Invertibility: **`500 / 500` exact** (`invRound(round(s)) == s`)
@@ -76,7 +78,7 @@ All numbers below were measured directly on hardware; unit conversions for the W
   - Round 24: **`49.935%`** (per-bit min/max across all 1,024 bits: `39.06%` / `60.55%`)
 
 ### 4. Machine-Checked Lean 4 Proofs (`docs/proofs/OmegaAegisProof.lean`)
-Self-contained, zero-Mathlib, zero-`sorry`, zero-`native_decide` Lean 4.36.0 proof verified on DGX Spark AArch64 (`LEAN_EXIT=0`, `7.711 s`, `0` errors, `0` warnings, `22 / 22` theorems using strictly subsets of `[propext, Classical.choice, Quot.sound]`, `sha256: a25579a46fe3d2f5238b2feb691bc9ee9cf57cf6485430db9fb036b3d7b3fa5e`) covering:
+Self-contained, zero-Mathlib, zero-`sorry`, zero-`native_decide` Lean 4.36.0 proof verified on DGX Spark AArch64 (`LEAN_EXIT=0`, `8.682 s`, `0` errors, `0` warnings, `24 / 24` theorems using strictly subsets of `[propext, Classical.choice, Quot.sound]`, `sha256: 042a6e4ad905478f19a8efad12660834b90aa88a066ccd8934e48d13ab7e88c7`) covering:
 1. `otp_bijective` & `otp_unique_key` — Shannon Perfect Secrecy ($I(M; C) = 0$)
 2. `dm127_single_block_nonzero` & `single_bit_not_dvd_m127` — 100% deterministic single-block 1-bit flip catch
 3. `AField.poly_roots_le_degree` — Lagrange root bound proved from scratch (establishes unconditional $\le (d/(p-1))^2$ forgery bound)
@@ -86,7 +88,7 @@ Self-contained, zero-Mathlib, zero-`sorry`, zero-`native_decide` Lean 4.36.0 pro
 7. `odd_group_bijective`, `xorshift17_bijective`, `xorshift29_bijective`, `toffoli_involutive`, `helix1024_round_bijective` — Exact 1024-bit bijectivity of `OM-HELIX-1024`
 8. `halt_latch_absorbing`, `pad_disjoint_monotonic`, `halted_trace_never_releases`, `broken_vault_leaks_after_tamper` — Fail-stop vault state machine safety + non-vacuity negative control
 9. `m127_lucas_lehmer_zero` — Kernel-checked 126-step Lucas-Lehmer primality witness for $M_{127} = 2^{127} - 1$
-10. `m127_strict_decode_iff_canonical` & `policy_it_required_blocks_pq` — Exact iff characterization of `m127_load16_strict` canonical wire decode ($< M_{127}$, top bit 0) and mode-policy downgrade exclusion blocking `PQ_SPONGE` on IT-required vaults
+10. `m127_strict_decode_iff_canonical`, `policy_it_required_blocks_pq`, `seq_u64_step_strict_mono`, & `parse_dec_u63_step_safe` — Exact iff characterization of `m127_load16_strict` canonical wire decode ($< M_{127}$, top bit 0), mode-policy downgrade exclusion blocking `PQ_SPONGE` on IT-required vaults, strict `u64` sequence non-wraparound guard, and checked `i63` decimal parser overflow exclusion
 
 See [`docs/evidence/lean4_receipt.txt`](docs/evidence/lean4_receipt.txt) for verbatim Lean 4 verification and axiom audit output.
 
