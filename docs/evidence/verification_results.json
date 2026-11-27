@@ -1,0 +1,47 @@
+{
+  "binary": "/Users/drakestapleton/.gemini/antigravity/scratch/omega-aegis/bin/omega-aegis-macos",
+  "binary_bytes": 133232,
+  "tests": {
+    "self_test_and_fault_probe": "PASS (self-test rc=0, fault-probe trap8 rc=108)",
+    "helix1024_hash_parity": "PASS (15/15 lengths bit-exact 512-bit)",
+    "aead_3mode_parity": "PASS (33/33 bit-exact across it/cascade/pq, 0..65536 B)",
+    "exhaustive_1bit_tamper": {
+      "cascade_bits_caught": "1384/1384",
+      "it_only_bits_caught": "1384/1384",
+      "vault_state_bits_caught": "1280/1280",
+      "plaintext_bytes_leaked": 0,
+      "elapsed_s": 12.1
+    },
+    "state_machine_failsafes": "PASS (replay=79, sticky_halt=78, pad_reuse=79, pad_exhaust=80, noncanon=81, oversize_failclosed=3)",
+    "self_binary_and_shamir": "PASS (self-binary 10/10 1-bit patches caught, manifest 5/5 caught, Shamir C(5,3)=10/10 exact, 7/7 share bit-flips caught)",
+    "helix1024_cryptanalysis": {
+      "round_invertibility_trials": "500/500 exact",
+      "sac_avalanche": {
+        "rounds_1": {
+          "avg_flip_pct": 49.842
+        },
+        "rounds_2": {
+          "avg_flip_pct": 49.989
+        },
+        "rounds_3": {
+          "avg_flip_pct": 50.007
+        },
+        "rounds_4": {
+          "avg_flip_pct": 49.95
+        },
+        "rounds_6": {
+          "avg_flip_pct": 50.052
+        },
+        "rounds_12": {
+          "avg_flip_pct": 49.921
+        },
+        "rounds_24": {
+          "avg_flip_pct": 49.935,
+          "min_bit_pct": 39.06,
+          "max_bit_pct": 60.55
+        }
+      }
+    }
+  },
+  "bench_raw": "AEGIS_BENCH helix1024_64k_ns=3114341 dm127_64k_ns=1678885 cascade_4k_ns=527968"
+}

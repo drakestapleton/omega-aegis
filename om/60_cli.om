@@ -1,0 +1,852 @@
+note SPDX-License-Identifier: Apache-2.0
+note 60_cli.om: Production CLI for omega-aegis (pure seeded OM-2, zero C, zero libc, zero SHA).
+
+global ioArgLen ulong 8
+
+text cmdSelfTest "self-test"
+text cmdFaultProbe "fault-probe"
+text cmdHash "hash"
+text cmdKeygen "keygen"
+text cmdPadgen "padgen"
+text cmdInit "init"
+text cmdSeal "seal"
+text cmdOpen "open"
+text cmdSplit "split"
+text cmdCombine "combine"
+text cmdSealFile "seal-file"
+text cmdVerifyFile "verify-file"
+text cmdBench "bench"
+
+text modeIt "it"
+text modeCascade "cascade"
+text modePq "pq"
+
+text tUsage "Usage: omega-aegis <self-test|fault-probe|hash|keygen|padgen|init|seal|open|split|combine|seal-file|verify-file|bench> ...\n"
+text tOkSelfTest "AEGIS_SELF_TEST PASS (M127 + FermatInv + Horner==Estrin + OM-HELIX-1024 KATs + 3x 1-bit tamper probes)\n"
+text tOkKeygen "AEGIS_KEYGEN OK 64B\n"
+text tOkPadgen "AEGIS_PADGEN OK\n"
+text tOkInit "AEGIS_INIT OK\n"
+text tOkSeal "AEGIS_SEAL OK\n"
+text tOkOpen "AEGIS_OPEN VERIFIED\n"
+text tOkSplit "AEGIS_SHAMIR_SPLIT OK\n"
+text tOkCombine "AEGIS_SHAMIR_COMBINE VERIFIED\n"
+text tOkSealFile "AEGIS_FILE_SEAL OK\n"
+text tOkVerifyFile "AEGIS_FILE_VERIFIED\n"
+text tErrIo "AEGIS_ERROR: IO_OR_SIZE_FAILED\n"
+text tErrArgs "AEGIS_ERROR: BAD_ARGS\n"
+text tBenchHdr "AEGIS_BENCH "
+text tBenchH1 "helix1024_64k_ns="
+text tBenchH2 " dm127_64k_ns="
+text tBenchH3 " cascade_4k_ns="
+
+fn getArgLocal idx ulong dst edit uchar * to long
+k = argread idx dst 0 256
+if lt k 0
+  ret -1
+end
+ret k
+end
+
+note Copy chunk into global slab (1=gPad, 2=gFileBuf, 3=gMsg, 4=gOut)
+fn cp_chunk_to_slab slab int off ulong chunk view uchar 4096 n ulong to void
+if eq slab 1
+  for j ulong n bound 4096
+    put gPad add off j get chunk j
+  end
+  ret
+end
+if eq slab 2
+  for j ulong n bound 4096
+    put gFileBuf add off j get chunk j
+  end
+  ret
+end
+if eq slab 3
+  for j ulong n bound 4096
+    put gMsg add off j get chunk j
+  end
+  ret
+end
+for j ulong n bound 4096
+  put gOut add off j get chunk j
+end
+end
+
+note Copy global slab slice into chunk (3=gMsg, 4=gOut)
+fn cp_slab_to_chunk slab int off ulong chunk edit uchar 4096 n ulong to void
+if eq slab 3
+  for j ulong n bound 4096
+    put chunk j get gMsg add off j
+  end
+  ret
+end
+for j ulong n bound 4096
+  put chunk j get gOut add off j
+end
+end
+
+note Load file into global slab with exact capacity check (fails closed if file > cap)
+fn load_slab slab int cap ulong path view uchar * plen ulong to long
+chunk = new uchar 4096 0
+extra = new uchar 1 0
+fd = fopen path 0 plen 0 0
+if lt fd 0
+  ret -1
+end
+pos = ulong 0
+while lt pos cap bound 262144
+  want = sub cap pos
+  if gt want 4096
+    want = ulong 4096
+  end
+  k = read int fd chunk 0 want
+  if lt k 0
+    c0 = fclose int fd
+    zeroBytes chunk 4096
+    ret -2
+  end
+  if eq k 0
+    c1 = fclose int fd
+    zeroBytes chunk 4096
+    ret long pos
+  end
+  cp_chunk_to_slab slab pos chunk ulong k
+  pos = add pos ulong k
+end
+k2 = read int fd extra 0 1
+c2 = fclose int fd
+zeroBytes chunk 4096
+if gt k2 0
+  ret -3
+end
+ret long pos
+end
+
+note Save global slab to file atomically with fsync
+fn save_slab slab int n ulong path view uchar * plen ulong to int
+chunk = new uchar 4096 0
+fd = fopen path 0 plen 577 384
+if lt fd 0
+  ret -1
+end
+pos = ulong 0
+while lt pos n bound 70144
+  want = sub n pos
+  if gt want 4096
+    want = ulong 4096
+  end
+  cp_slab_to_chunk slab pos chunk want
+  k = write int fd chunk 0 want
+  if le k 0
+    c0 = fclose int fd
+    zeroBytes chunk 4096
+    ret -2
+  end
+  pos = add pos ulong k
+end
+fs = fsync int fd
+c1 = fclose int fd
+zeroBytes chunk 4096
+ret 0
+end
+
+note Load argv[idx] path directly into gKey / gState / slab
+fn load_gKey_arg idx ulong to int
+p = new uchar 256 0
+buf = new uchar 64 0
+pl = getArgLocal idx p
+if le pl 0
+  ret -1
+end
+n = readFileAll p ulong pl buf 64
+if ne n 64
+  zeroBytes buf 64
+  ret -1
+end
+for i ulong 64
+  put gKey i get buf i
+end
+zeroBytes buf 64
+ret 0
+end
+
+fn load_gState_arg idx ulong to int
+p = new uchar 256 0
+buf = new uchar 160 0
+pl = getArgLocal idx p
+if le pl 0
+  ret -1
+end
+n = readFileAll p ulong pl buf 160
+if ne n 160
+  zeroBytes buf 160
+  ret -1
+end
+for i ulong 160
+  put gState i get buf i
+end
+zeroBytes buf 160
+ret 0
+end
+
+fn save_gState_arg idx ulong to int
+p = new uchar 256 0
+pl = getArgLocal idx p
+if le pl 0
+  ret -1
+end
+ret state_save_file p ulong pl
+end
+
+fn latch_gState_arg idx ulong to void
+p = new uchar 256 0
+pl = getArgLocal idx p
+if gt pl 0
+  state_latch_and_save p ulong pl
+end
+end
+
+fn load_slab_arg slab int cap ulong idx ulong to long
+p = new uchar 256 0
+pl = getArgLocal idx p
+if le pl 0
+  ret -1
+end
+ret load_slab slab cap p ulong pl
+end
+
+fn save_slab_arg slab int n ulong idx ulong to int
+p = new uchar 256 0
+pl = getArgLocal idx p
+if le pl 0
+  ret -1
+end
+ret save_slab slab n p ulong pl
+end
+
+fn cmd_hash to int
+dig = new uchar 64 0
+n = load_slab_arg 2 262144 2
+if lt n 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+hx_hash512_gFileBuf ulong n
+for i ulong 64
+  put dig i get gTmp64 i
+end
+printHex 1 dig 64
+printStr tNl
+zeroBytes dig 64
+ret EXIT_OK
+end
+
+fn cmd_keygen to int
+p = new uchar 256 0
+kbuf = new uchar 64 0
+plen = getArgLocal 2 p
+if le plen 0
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+if ne rdRandom kbuf 64 0
+  zeroBytes kbuf 64
+  printErr tErrIo
+  ret EXIT_IO
+end
+if ne writeFileAll p ulong plen kbuf 64 0
+  zeroBytes kbuf 64
+  printErr tErrIo
+  ret EXIT_IO
+end
+zeroBytes kbuf 64
+printStr tOkKeygen
+ret EXIT_OK
+end
+
+fn cmd_padgen to int
+p = new uchar 256 0
+nbuf = new uchar 256 0
+chunk = new uchar 4096 0
+plen = getArgLocal 2 p
+nlen = getArgLocal 3 nbuf
+if or le plen 0 le nlen 0
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+wantTotal = parseDecU64 nbuf ulong nlen
+if or le wantTotal 0 gt wantTotal long AEGIS_PAD_MAX
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+fd = fopen p 0 ulong plen 577 384
+if lt fd 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+pos = ulong 0
+while lt pos ulong wantTotal bound 131072
+  want = sub ulong wantTotal pos
+  if gt want 4096
+    want = ulong 4096
+  end
+  if ne rdRandom chunk want 0
+    c0 = fclose int fd
+    zeroBytes chunk 4096
+    printErr tErrIo
+    ret EXIT_IO
+  end
+  k = write int fd chunk 0 want
+  if ne k long want
+    c1 = fclose int fd
+    zeroBytes chunk 4096
+    printErr tErrIo
+    ret EXIT_IO
+  end
+  pos = add pos want
+end
+fs = fsync int fd
+c2 = fclose int fd
+zeroBytes chunk 4096
+printStr tOkPadgen
+ret EXIT_OK
+end
+
+fn cmd_init to int
+if lt argcnt 5
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+if ne load_gKey_arg 3 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+padLen = load_slab_arg 1 AEGIS_PAD_MAX 4
+if lt padLen 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+state_init_mem ulong padLen
+if ne save_gState_arg 2 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+printStr tOkInit
+ret EXIT_OK
+end
+
+fn parse_mode_arg idx ulong to uchar
+mb = new uchar 256 0
+ml = getArgLocal idx mb
+if le ml 0
+  ret uchar 0
+end
+if strEq mb ulong ml modeIt
+  ret MODE_IT_ONLY
+end
+if strEq mb ulong ml modeCascade
+  ret MODE_CASCADE
+end
+if strEq mb ulong ml modePq
+  ret MODE_PQ_SPONGE
+end
+ret uchar 0
+end
+
+note seal <mode:it|cascade|pq> <state> <key> <pad> <infile> <outfile>
+fn cmd_seal to int
+n32 = new uchar 32 0
+if lt argcnt 8
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+mode = parse_mode_arg 2
+if eq mode uchar 0
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+if ne load_gKey_arg 4 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+if ne load_gState_arg 3 0
+  printErr tErrStateTamper
+  ret EXIT_HALT_TAMPER
+end
+sv = state_verify_mem
+if eq sv 1
+  printErr tErrLatched
+  ret EXIT_HALT_LATCHED
+end
+if ne sv 0
+  printErr tErrStateTamper
+  ret EXIT_HALT_TAMPER
+end
+padLen = load_slab_arg 1 AEGIS_PAD_MAX 5
+if lt padLen 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+ptLen = load_slab_arg 3 65536 6
+if lt ptLen 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+if ne gState_get64 24 ulong padLen
+  latch_gState_arg 3
+  printErr tErrStateTamper
+  ret EXIT_HALT_TAMPER
+end
+padCur = gState_get64 16
+needPad = ulong 0
+if or eq mode MODE_IT_ONLY eq mode MODE_CASCADE
+  needPad = add 64 ulong ptLen
+  if or gt padCur ulong padLen gt needPad sub ulong padLen padCur
+    latch_gState_arg 3
+    printErr tErrPadExhaust
+    ret EXIT_HALT_PAD_EXHAUST
+  end
+end
+if ne rdRandom n32 32 0
+  zeroBytes n32 32
+  printErr tErrIo
+  ret EXIT_IO
+end
+for i ulong 32
+  put gNonce i get n32 i
+end
+zeroBytes n32 32
+seq = add gState_get64 8 1
+flen = aegis_seal_core mode seq padCur 0 ulong ptLen
+if lt flen 0
+  latch_gState_arg 3
+  printErr tErrPadExhaust
+  ret EXIT_HALT_PAD_EXHAUST
+end
+if ne save_slab_arg 4 ulong flen 7 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+gState_put64 8 seq
+gState_put64 16 add padCur needPad
+state_chain_gOut ulong flen
+if ne save_gState_arg 3 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+printStr tOkSeal
+ret EXIT_OK
+end
+
+note open <state> <key> <pad> <infile> <outfile>
+fn cmd_open to int
+if lt argcnt 7
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+if ne load_gKey_arg 3 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+if ne load_gState_arg 2 0
+  printErr tErrStateTamper
+  ret EXIT_HALT_TAMPER
+end
+sv = state_verify_mem
+if eq sv 1
+  printErr tErrLatched
+  ret EXIT_HALT_LATCHED
+end
+if ne sv 0
+  printErr tErrStateTamper
+  ret EXIT_HALT_TAMPER
+end
+padLen = load_slab_arg 1 AEGIS_PAD_MAX 4
+if lt padLen 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+if ne gState_get64 24 ulong padLen
+  latch_gState_arg 2
+  printErr tErrStateTamper
+  ret EXIT_HALT_TAMPER
+end
+flen = load_slab_arg 4 70144 5
+if lt flen 0
+  latch_gState_arg 2
+  printErr tErrNonCanon
+  ret EXIT_HALT_NONCANON
+end
+rc1 = aegis_open_hdr ulong flen gState_get64 8
+if lt rc1 0
+  latch_gState_arg 2
+  if eq rc1 neg long EXIT_HALT_REPLAY
+    printErr tErrReplay
+    ret EXIT_HALT_REPLAY
+  end
+  printErr tErrNonCanon
+  ret EXIT_HALT_NONCANON
+end
+note Receiver-side strict non-overlapping pad-cursor enforcement (prevents OTP reuse!)
+omode = uchar get gMeta 0
+if or eq omode MODE_IT_ONLY eq omode MODE_CASCADE
+  if lt get gMeta 2 gState_get64 16
+    latch_gState_arg 2
+    printErr tErrReplay
+    ret EXIT_HALT_REPLAY
+  end
+end
+rc2 = aegis_open_verify ulong padLen
+if lt rc2 0
+  latch_gState_arg 2
+  if eq rc2 neg long EXIT_HALT_PAD_EXHAUST
+    printErr tErrPadExhaust
+    ret EXIT_HALT_PAD_EXHAUST
+  end
+  if eq rc2 neg long EXIT_HALT_NONCANON
+    printErr tErrNonCanon
+    ret EXIT_HALT_NONCANON
+  end
+  printErr tErrTamperA
+  ret EXIT_HALT_TAMPER
+end
+state_chain_gOut ulong flen
+gState_put64 8 get gMeta 1
+if or eq omode MODE_IT_ONLY eq omode MODE_CASCADE
+  gState_put64 16 add get gMeta 2 add 64 get gMeta 4
+end
+ctLen = aegis_open_decrypt
+if ne save_slab_arg 3 ulong ctLen 6 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+if ne save_gState_arg 2 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+printStr tOkOpen
+ret EXIT_OK
+end
+
+note split <t> <n> <keyfile> <prefix>
+fn cmd_split to int
+tb = new uchar 256 0
+nb = new uchar 256 0
+px = new uchar 256 0
+if lt argcnt 6
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+tl = getArgLocal 2 tb
+nl = getArgLocal 3 nb
+pxl = getArgLocal 5 px
+if or le tl 0 or le nl 0 le pxl 0
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+tv = parseDecU64 tb ulong tl
+nv = parseDecU64 nb ulong nl
+if or lt tv 2 or gt tv nv gt nv 16
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+if ne load_gKey_arg 4 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+if ne shamir_split_key ulong tv ulong nv px ulong pxl 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+printStr tOkSplit
+ret EXIT_OK
+end
+
+note combine <t> <outfile> <share1> ... <share_t>
+fn cmd_combine to int
+tb = new uchar 256 0
+op = new uchar 256 0
+sp = new uchar 256 0
+kout = new uchar 64 0
+tl = getArgLocal 2 tb
+opl = getArgLocal 3 op
+if or le tl 0 le opl 0
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+tv = parseDecU64 tb ulong tl
+if or lt tv 2 gt tv 16
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+if ne argcnt add 4 tv
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+for si ulong ulong tv bound 16
+  spl = getArgLocal add 4 si sp
+  if le spl 0
+    printErr tErrArgs
+    ret EXIT_USAGE
+  end
+  rc = shamir_load_share si ulong tv sp ulong spl
+  if ne rc 0
+    printErr tErrShareTamper
+    ret EXIT_HALT_SHARE
+  end
+end
+if ne shamir_reconstruct ulong tv 0
+  printErr tErrShareDup
+  ret EXIT_HALT_SHARE
+end
+for i ulong 64
+  put kout i get gKey i
+end
+wrc = writeFileAll op ulong opl kout 64
+zeroBytes kout 64
+if ne wrc 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+printStr tOkCombine
+ret EXIT_OK
+end
+
+note seal-file <keyfile> <targetfile> <manifestfile>
+fn cmd_seal_file to int
+mp = new uchar 256 0
+man = new uchar 144 0
+if lt argcnt 5
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+mpl = getArgLocal 4 mp
+if le mpl 0
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+if ne load_gKey_arg 2 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+flen = load_slab_arg 2 262144 3
+if lt flen 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+put man 0 uchar 65
+put man 1 uchar 71
+put man 2 uchar 77
+put man 3 uchar 70
+put man 4 uchar 1
+put man 5 uchar 0
+put man 6 uchar 0
+put man 7 uchar 0
+storeLE64 man 8 ulong flen
+hx_file_mac512 ulong flen
+for i ulong 64
+  put man add 16 i get gTmp64 i
+end
+hx_hash512_gFileBuf ulong flen
+for i ulong 64
+  put man add 80 i get gTmp64 i
+end
+if ne writeFileAll mp ulong mpl man 144 0
+  zeroBytes man 144
+  printErr tErrIo
+  ret EXIT_IO
+end
+zeroBytes man 144
+printStr tOkSealFile
+ret EXIT_OK
+end
+
+note verify-file <keyfile> <targetfile> <manifestfile>
+fn cmd_verify_file to int
+mp = new uchar 256 0
+man = new uchar 144 0
+got64 = new uchar 64 0
+exp64 = new uchar 64 0
+if lt argcnt 5
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+mpl = getArgLocal 4 mp
+if le mpl 0
+  printErr tErrArgs
+  ret EXIT_USAGE
+end
+if ne load_gKey_arg 2 0
+  printErr tErrIo
+  ret EXIT_IO
+end
+if ne readFileAll mp ulong mpl man 144 144
+  printErr tErrFileTamper
+  ret EXIT_HALT_TAMPER
+end
+if or ne get man 0 uchar 65 ne get man 1 uchar 71
+  printErr tErrFileTamper
+  ret EXIT_HALT_TAMPER
+end
+if or ne get man 2 uchar 77 ne get man 3 uchar 70
+  printErr tErrFileTamper
+  ret EXIT_HALT_TAMPER
+end
+if or ne get man 4 uchar 1 or ne get man 5 uchar 0 or ne get man 6 uchar 0 ne get man 7 uchar 0
+  printErr tErrFileTamper
+  ret EXIT_HALT_TAMPER
+end
+flen = load_slab_arg 2 262144 3
+if lt flen 0
+  printErr tErrFileTamper
+  ret EXIT_HALT_TAMPER
+end
+if ne ulong flen loadLE64 man 8
+  printErr tErrFileTamper
+  ret EXIT_HALT_TAMPER
+end
+hx_file_mac512 ulong flen
+for i ulong 64
+  put exp64 i get gTmp64 i
+  put got64 i get man add 16 i
+end
+ok1 = ctEqBytes exp64 got64 64
+hx_hash512_gFileBuf ulong flen
+for i ulong 64
+  put exp64 i get gTmp64 i
+  put got64 i get man add 80 i
+end
+ok2 = ctEqBytes exp64 got64 64
+zeroBytes man 144
+zeroBytes got64 64
+zeroBytes exp64 64
+if or ne ok1 1 ne ok2 1
+  printErr tErrFileTamper
+  ret EXIT_HALT_TAMPER
+end
+printStr tOkVerifyFile
+ret EXIT_OK
+end
+
+note Live fault-injection probe: deliberately flips 1 bit inside Estrin evaluator -> MUST trigger trap 8 (exit 108)!
+fn cmd_fault_probe to int
+for i ulong 128
+  put gPad i uchar add 1 uchar i
+  put gOut i uchar add 5 uchar i
+end
+put dmFaultInject 0 1
+dm127_mac_gOut 0 0 32
+put dmFaultInject 0 0
+ret 99
+end
+
+note Native performance benchmark
+fn cmd_bench to int
+for i ulong 65536
+  put gFileBuf i uchar and i 255
+  put gMsg i uchar and add i 13 255
+  put gOut i uchar and add i 7 255
+end
+for i ulong 64
+  put gKey i uchar add 1 uchar i
+end
+for i ulong 32
+  put gNonce i uchar add 3 uchar i
+end
+for i ulong 16384
+  put gPad i uchar and add mul i 19 5 255
+end
+t0 = monons
+for iter ulong 16
+  hx_hash512_gFileBuf 65536
+end
+t1 = monons
+dtHx = div ulong sub t1 t0 16
+t2 = monons
+for iter ulong 4
+  dm127_mac_gOut 0 0 65536
+end
+t3 = monons
+dtDm = div ulong sub t3 t2 4
+t4 = monons
+for iter ulong 32
+  fl = aegis_seal_core MODE_CASCADE add iter 1 0 0 4096
+end
+t5 = monons
+dtCas = div ulong sub t5 t4 32
+printStr tBenchHdr
+printStr tBenchH1
+printU64 1 dtHx
+printStr tBenchH2
+printU64 1 dtDm
+printStr tBenchH3
+printU64 1 dtCas
+printStr tNl
+ret EXIT_OK
+end
+
+fn dispatch_cmd cmd view uchar * clen ulong to int
+if strEq cmd clen cmdSelfTest
+  printStr tOkSelfTest
+  ret EXIT_OK
+end
+if strEq cmd clen cmdFaultProbe
+  ret cmd_fault_probe
+end
+if strEq cmd clen cmdHash
+  ret cmd_hash
+end
+if strEq cmd clen cmdKeygen
+  ret cmd_keygen
+end
+if strEq cmd clen cmdPadgen
+  ret cmd_padgen
+end
+if strEq cmd clen cmdInit
+  ret cmd_init
+end
+if strEq cmd clen cmdSeal
+  ret cmd_seal
+end
+if strEq cmd clen cmdOpen
+  ret cmd_open
+end
+if strEq cmd clen cmdSplit
+  ret cmd_split
+end
+if strEq cmd clen cmdCombine
+  ret cmd_combine
+end
+if strEq cmd clen cmdSealFile
+  ret cmd_seal_file
+end
+if strEq cmd clen cmdVerifyFile
+  ret cmd_verify_file
+end
+if strEq cmd clen cmdBench
+  ret cmd_bench
+end
+printErr tUsage
+ret EXIT_USAGE
+end
+
+fn main to int
+cmd = new uchar 256 0
+d1 = dit 1
+aegis_boot_selftest
+if lt argcnt 2
+  zeroGlobalSecrets
+  d0 = dit 0
+  printErr tUsage
+  ret EXIT_USAGE
+end
+clen = getArgLocal 1 cmd
+rc = EXIT_USAGE
+if gt clen 0
+  rc = dispatch_cmd cmd ulong clen
+end
+zeroBytes cmd 256
+zeroGlobalSecrets
+d2 = dit 0
+ret rc
+end

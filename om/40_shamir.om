@@ -1,0 +1,357 @@
+note SPDX-License-Identifier: Apache-2.0
+note 40_shamir.om: Unconditional Shamir (t, n) Secret Sharing over F_{2^127 - 1}
+note for 512-bit (64-byte) master keys. Any t-1 shares leak 0 bits even under P = NP + Quantum.
+note Every 128-byte share carries an OM-HELIX-1024 integrity seal so any 1-bit flip halts immediately.
+
+global shCoeffs ulong 80
+global shShareBuf uchar 128
+global shXS ulong 16
+global shYS ulong 400
+
+text tErrShareTamper "AEGIS_HALT: SHARE_TAMPER_OR_INVALID\n"
+text tErrShareDup "AEGIS_HALT: SHARE_DUPLICATE_OR_MISMATCH\n"
+
+note Compute 32-byte share integrity seal over shShareBuf[0..96) -> dst32
+fn sh_seal_share dst32 edit uchar * to void
+hx_sponge_init 0x5348414d495206
+for i ulong 96
+  hx_absorb_byte get shShareBuf i
+end
+hx_pad_and_finalize uchar 0x4c
+hx_squeeze32_local dst32 0
+hx_clear
+end
+
+note Evaluate degree-(t-1) polynomial in shCoeffs at field point x -> dst
+fn sh_eval_poly dst edit ulong 5 t ulong x ulong to void
+xv = new ulong 5 0
+acc = new ulong 5 0
+coef = new ulong 5 0
+tmp = new ulong 5 0
+m127_from_u64 xv x
+m127_zero acc
+for step ulong t bound 16
+  d = sub sub t 1 step
+  m127_mul tmp acc xv
+  for k ulong 5
+    put coef k get shCoeffs add mul d 5 k
+  end
+  m127_add acc tmp coef
+end
+m127_copy dst acc
+m127_zero xv
+m127_zero acc
+m127_zero coef
+m127_zero tmp
+end
+
+note Helper: pack & seal share index si (0..n-1) into global shShareBuf[0..128)
+fn sh_pack_share si ulong t ulong n ulong to void
+yVal = new ulong 5 0
+enc16 = new uchar 16 0
+seal32 = new uchar 32 0
+for j ulong 128
+  put shShareBuf j uchar 0
+end
+put shShareBuf 0 uchar 83
+put shShareBuf 1 uchar 72
+put shShareBuf 2 uchar 77
+put shShareBuf 3 uchar 82
+put shShareBuf 4 uchar 1
+put shShareBuf 5 uchar t
+put shShareBuf 6 uchar n
+put shShareBuf 7 uchar add si 1
+for chunk ulong 5
+  ybase = add mul si 25 mul chunk 5
+  for k ulong 5
+    put yVal k get shYS add ybase k
+  end
+  m127_store16 enc16 0 yVal
+  for j ulong 16
+    put shShareBuf add add 16 mul chunk 16 j get enc16 j
+  end
+end
+sh_seal_share seal32
+for j ulong 32
+  put shShareBuf add 96 j get seal32 j
+end
+zeroBytes enc16 16
+zeroBytes seal32 32
+m127_zero yVal
+end
+
+note Helper: write global shShareBuf[0..128) to <prefix>.<si+1>
+fn sh_write_one_share si ulong t ulong n ulong pfx view uchar * pfxLen ulong to int
+path = new uchar 280 0
+out128 = new uchar 128 0
+sh_pack_share si t n
+for j ulong pfxLen bound 256
+  put path j get pfx j
+end
+put path pfxLen uchar 46
+plen = add pfxLen 1
+xnum = add si 1
+if ge xnum 10
+  put path plen uchar 49
+  put path add plen 1 uchar add 48 sub xnum 10
+  plen = add plen 2
+else
+  put path plen uchar add 48 xnum
+  plen = add plen 1
+end
+for j ulong 128
+  put out128 j get shShareBuf j
+end
+wrc = writeFileAll path plen out128 128
+zeroBytes out128 128
+ret wrc
+end
+
+note Split one chunk (0..4) of global gKey into global shYS for shares 0..n-1
+fn sh_split_one_chunk chunk ulong t ulong n ulong to int
+raw16 = new uchar 16 0
+cVal = new ulong 5 0
+yVal = new ulong 5 0
+clen = ulong 13
+if eq chunk 4
+  clen = ulong 12
+end
+off = mul chunk 13
+for j ulong clen bound 13
+  put raw16 j get gKey add off j
+end
+m127_from_u64x2 cVal loadLE64 raw16 0 loadLE64 raw16 8
+for k ulong 5
+  put shCoeffs k get cVal k
+end
+d = ulong 1
+while lt d t bound 16
+  rc = rdRandom raw16 16
+  if ne rc 0
+    zeroBytes raw16 16
+    m127_zero cVal
+    m127_zero yVal
+    ret -2
+  end
+  m127_key_from16 cVal raw16 0 0
+  dbase = mul d 5
+  for k ulong 5
+    put shCoeffs add dbase k get cVal k
+  end
+  d = add d 1
+end
+for si ulong n bound 16
+  sh_eval_poly yVal t add si 1
+  ybase = add mul si 25 mul chunk 5
+  for k ulong 5
+    put shYS add ybase k get yVal k
+  end
+end
+for idx ulong 80
+  put shCoeffs idx 0
+end
+zeroBytes raw16 16
+m127_zero cVal
+m127_zero yVal
+ret 0
+end
+
+note Split global gKey[0..64) into n shares (threshold t), writing each 128-byte share to prefix.<1..n>
+fn shamir_split_key t ulong n ulong pfx view uchar * pfxLen ulong to int
+if or lt t 2 or gt t n gt n 16
+  ret -1
+end
+for chunk ulong 5
+  rc = sh_split_one_chunk chunk t n
+  if ne rc 0
+    ret rc
+  end
+end
+for si ulong n bound 16
+  wrc = sh_write_one_share si t n pfx pfxLen
+  if ne wrc 0
+    ret -3
+  end
+end
+for idx ulong 400
+  put shYS idx 0
+end
+for j ulong 128
+  put shShareBuf j uchar 0
+end
+ret 0
+end
+
+note Verify & decode global shShareBuf[0..128) into share slot si (0..t-1)
+fn sh_verify_decode_share si ulong expectT ulong to int
+expSeal = new uchar 32 0
+gotSeal = new uchar 32 0
+val = new ulong 5 0
+raw = new uchar 16 0
+if or ne get shShareBuf 0 uchar 83 ne get shShareBuf 1 uchar 72
+  ret -2
+end
+if or ne get shShareBuf 2 uchar 77 ne get shShareBuf 3 uchar 82
+  ret -2
+end
+if ne get shShareBuf 4 uchar 1
+  ret -2
+end
+if ne ulong get shShareBuf 5 expectT
+  ret -3
+end
+nsh = ulong get shShareBuf 6
+xpt = ulong get shShareBuf 7
+if or lt nsh expectT gt nsh 16
+  ret -3
+end
+if or eq xpt 0 gt xpt nsh
+  ret -3
+end
+for j ulong 8
+  if ne get shShareBuf add 8 j uchar 0
+    ret -4
+  end
+end
+sh_seal_share expSeal
+for j ulong 32
+  put gotSeal j get shShareBuf add 96 j
+end
+if ne ctEqBytes expSeal gotSeal 32 1
+  zeroBytes expSeal 32
+  zeroBytes gotSeal 32
+  ret -5
+end
+for prev ulong si bound 16
+  if eq get shXS prev xpt
+    ret -6
+  end
+end
+put shXS si xpt
+for chunk ulong 5
+  coff = add 16 mul chunk 16
+  for j ulong 16
+    put raw j get shShareBuf add coff j
+  end
+  ok = m127_load16_strict val raw 0
+  if ne ok 1
+    zeroBytes raw 16
+    m127_zero val
+    ret -7
+  end
+  ybase = add mul si 25 mul chunk 5
+  for k ulong 5
+    put shYS add ybase k get val k
+  end
+end
+zeroBytes raw 16
+zeroBytes expSeal 32
+zeroBytes gotSeal 32
+m127_zero val
+ret 0
+end
+
+note Load & verify one 128-byte share into slot si (0..t-1), returning 0 on PASS or negative on tamper
+fn shamir_load_share si ulong expectT ulong path view uchar * plen ulong to int
+raw = new uchar 128 0
+nread = readFileAll path plen raw 128
+if ne nread 128
+  zeroBytes raw 128
+  ret -1
+end
+for j ulong 128
+  put shShareBuf j get raw j
+end
+zeroBytes raw 128
+rc = sh_verify_decode_share si expectT
+for j ulong 128
+  put shShareBuf j uchar 0
+end
+ret rc
+end
+
+note Compute Lagrange basis weight lambda_j(0) = prod_{m != j} x_m / (x_m - x_j) mod M127
+fn sh_lagrange_coeff dst edit ulong 5 j ulong t ulong to void
+num = new ulong 5 0
+den = new ulong 5 0
+xm = new ulong 5 0
+xj = new ulong 5 0
+diff = new ulong 5 0
+tmp = new ulong 5 0
+m127_one num
+m127_one den
+m127_from_u64 xj get shXS j
+for m ulong t bound 16
+  if ne m j
+    m127_from_u64 xm get shXS m
+    m127_mul tmp num xm
+    m127_copy num tmp
+    m127_sub diff xm xj
+    m127_mul tmp den diff
+    m127_copy den tmp
+  end
+end
+m127_inv tmp den
+m127_mul dst num tmp
+m127_zero num
+m127_zero den
+m127_zero xm
+m127_zero xj
+m127_zero diff
+m127_zero tmp
+end
+
+note Reconstruct 64-byte master key into global gKey[0..64) from t loaded shares
+fn shamir_reconstruct t ulong to int
+lam = new ulong 5 0
+acc = new ulong 5 0
+yv = new ulong 5 0
+term = new ulong 5 0
+tmp = new ulong 5 0
+dec16 = new uchar 16 0
+for chunk ulong 5
+  m127_zero acc
+  for j ulong t bound 16
+    sh_lagrange_coeff lam j t
+    ybase = add mul j 25 mul chunk 5
+    for k ulong 5
+      put yv k get shYS add ybase k
+    end
+    m127_mul term yv lam
+    m127_add tmp acc term
+    m127_copy acc tmp
+  end
+  m127_store16 dec16 0 acc
+  clen = ulong 13
+  if eq chunk 4
+    clen = ulong 12
+  end
+  pidx = clen
+  while lt pidx 16 bound 16
+    if ne get dec16 pidx uchar 0
+      zeroBytes dec16 16
+      m127_zero lam
+      m127_zero acc
+      m127_zero yv
+      m127_zero term
+      m127_zero tmp
+      ret -1
+    end
+    pidx = add pidx 1
+  end
+  off = mul chunk 13
+  for j ulong clen bound 13
+    put gKey add off j get dec16 j
+  end
+end
+for idx ulong 400
+  put shYS idx 0
+end
+zeroBytes dec16 16
+m127_zero lam
+m127_zero acc
+m127_zero yv
+m127_zero term
+m127_zero tmp
+ret 0
+end

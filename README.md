@@ -1,0 +1,135 @@
+# `omega-aegis` — Sovereign Zero-SHA, Quantum-Immune & Post-$P=NP$ Fail-Stop Cryptographic Suite
+
+> **Plain-English Summary:**
+> Modern security relies on computational assumptions (SHA-2, AES, RSA, ECC, lattices) inside complex C/OpenSSL stacks full of memory-safety bugs. If a future quantum computer scales up, public-key crypto breaks; if **$P = NP$** ever proves true, **every** computational hash and short-key cipher on Earth — including SHA-256, SHA-3, AES-256, and any new short-key cipher we invent — breaks simultaneously.
+>
+> **`omega-aegis`** is a **strictly local, zero-SHA, zero-AES, zero-ChaCha, zero-RSA/ECC, zero-C, zero-libc, zero-heap** sovereign cryptographic and fail-stop engine built from scratch in pure seeded **Omega (`om2`)**, backed by **Wolfram mathematical receipts** and **Lean 4 machine-checked proofs**. It separates what mathematics can prove unconditionally from what relies on computational hardness:
+> 1. **Layer 1 (`IT-CORE` — Unconditional / Survives BOTH Quantum AND $P = NP$):** Vernam One-Time Pad confidentiality ($I(M; C) = 0$) + **Dual-Mersenne-127 (`DM127-MAC`)** universal polynomial authentication over the prime field $\mathbb{F}_{2^{127}-1}$ (deterministic **100.000% catch** on any single-block 1-bit flip; $\le 2^{-218}$ to $2^{-248}$ adaptive forgery bound even against an omniscient $P = NP$ + infinite-quantum adversary) + unconditional **Shamir $(t, n)$ secret sharing** over $\mathbb{F}_{2^{127}-1}$.
+> 2. **Layer 2 (`OM-HELIX-1024` — Sovereign Original Post-Quantum Sponge):** A clean-sheet, non-NIST, zero-table **1024-bit 4-strand braided permutation** ($r = 256$ b, $c = 768$ b, 24 rounds, 512-bit key & digest, odd-group bilinear law $a \odot b = a + b + 2ab \bmod 2^{64}$ + downward xorshift + cross-strand Toffoli involution + Wolfram fifth-root-of-prime round constants) targeting 256-bit post-quantum collision/key-recovery resistance and 384-bit post-quantum preimage resistance under $P \neq NP$.
+> 3. **Layer 3 (`HALT-SEAL` — 1-Bit Tamper → Total System Halt):** Every invocation starts with a mandatory boot self-test (`M127` + Fermat inversion + golden `OM-HELIX-1024` KATs + 3 live 1-bit tamper probes). Every `DM127-MAC` runs **dual redundant algebraic evaluators** (Horner AND Even/Odd Estrin) to trap CPU/RAM bit-flip faults (`trap 8` / exit `108`). Any 1-bit flip in an envelope, header, tag, state file, share, or sealed binary **releases 0 bytes of plaintext**, **scrubs RAM (`dit 1` + `scrub 512`)**, and **trips a sticky `HALT` latch** in `vault.state` refusing all future operations until an explicit fresh-key recovery ceremony.
+
+- **Distribution Scope:** **STRICTLY LOCAL** (no remote configured; never pushed publicly per standing crypto policy).
+- **Platforms Verified:**
+  - **macOS Apple Silicon (`a64macos`):** `bin/omega-aegis-macos` (`133,232 B` / `130.11 KiB` native ARM64 Mach-O, compiled by `~/.local/bin/omc`)
+  - **DGX Spark Linux AArch64 (`a64linux`, Cortex-X925 `CPU 7`):** `94,524 B` / `92.31 KiB` static ELF (zero libc, zero dynamic linker, compiled by `seed/out/omc` `sha256: 28fca13d...`)
+- **Verification Status:** `VERIFIED` (host native Apple Silicon + DGX Spark Grace AArch64 + clean-room Python bit-exact parity + Wolfram receipts + Lean 4 proofs).
+
+---
+
+## Honest Mathematical Truth: Quantum vs. $P = NP$ (Zero Snake Oil)
+
+Before trusting any cryptographic claim, inspect what mathematics actually guarantees and what it forbids:
+
+| Threat Model | `MODE 1: it` (`IT-CORE`) | `MODE 2: cascade` (Default Hybrid) | `MODE 3: pq` (`OM-HELIX-1024`) |
+|---|---|---|---|
+| **Classical Attacker** | **Unconditionally Unbreakable** (Shannon + Carter-Wegman) | **Unconditionally Unbreakable** (Layer 1 alone suffices) | 384-bit collision / 512-bit key *(subject to external cryptanalysis)* |
+| **Large Quantum Computer (Shor + Grover + BHT)** | **Unconditionally Unbreakable** (0 quantum speedup possible) | **Unconditionally Unbreakable** (Layer 1 alone suffices) | 256-bit collision ($2^{c/3}$), 256-bit Grover key, 384-bit preimage *(under $P \neq NP$)* |
+| **$P = NP$ Oracle (All One-Way Functions Dead)** | **UNCONDITIONALLY SURVIVES** (requires physical TRNG pad; zero computational assumptions) | **UNCONDITIONALLY SURVIVES** (Layer 2 falls, Layer 1 still holds with 0-bit leakage & $\le 2^{-218}$ forgery bound) | **BREAKS** (Shannon 1949 / Impagliazzo 1995: NO short-key cipher or hash can survive $P = NP$) |
+| **Pad Requirement** | `64 B + len(M)` single-use pad per message | `64 B + len(M)` single-use pad + 64 B key | 64 B key only (no pad) |
+| **Any Single 1-Bit Flip** | **100% Deterministic HALT** + sticky latch | **100% Deterministic HALT** + sticky latch | **HALT** + sticky latch |
+
+### What Is NOT Built / NOT Qualified Yet (Explicit Limits)
+1. **True $P=NP$ Entropy Source:** `padgen` currently reads `/dev/urandom` (an OS CSPRNG). If $P = NP$ holds, any computational CSPRNG is predictable — true $P=NP$-proof operation requires feeding `pad` files generated by a **physical hardware TRNG / optical QRNG** and exchanged out-of-band (or via QKD).
+2. **External Cryptanalysis of `OM-HELIX-1024`:** `OM-HELIX-1024` is a **brand-new sovereign permutation**. We machine-proved its exact 1024-bit bijectivity in Lean 4 and measured `49.84%` Round-1 / `49.99%` Round-2 / `50.01%` Round-3 / `49.94%` Round-24 Strict Avalanche diffusion across all 1,024 bits (with a 24-round margin), **but a new computational cipher is NEVER production-qualified until it survives years of independent third-party differential, linear, algebraic, and integral cryptanalysis.** Always use `cascade` or `it` mode when provable security is required.
+3. **Static Zero-Heap Buffer Ceilings:** Because `omega-aegis` uses zero heap allocation (eliminating all heap corruption and UAF bugs), single-message payloads are bounded to `65,536 B` (`64 KiB`), pad slabs to `131,072 B` (`128 KiB`), and `seal-file` / `verify-file` targets to `262,144 B` (`256 KiB`). Oversized files fail closed (`exit 3`, never silently truncated). Streaming multi-chunk framing is not built yet.
+4. **Hardware Side Channels Beyond `dit 1`:** All operations run under ARM64 `dit 1` (Data Independent Timing) with branchless constant-time field arithmetic and `scrub 512` zeroization on exit, but physical power/EM side-channel leakage on bare silicon has NOT been measured (`NOT_RUN`).
+5. **Local Storage Only:** Pad tape erasure relies on the OS filesystem (`vault.state` advances `pad_cursor` monotonically and refuses reuse); physical SSD wear-leveling zero-overwrite is outside userspace control.
+
+---
+
+## Verified Evidence & Measured Results
+
+All numbers below were measured directly on hardware and converted via Wolfram ([`docs/evidence/wolfram_receipts.md`](docs/evidence/wolfram_receipts.md)).
+
+### 1. Exhaustive Every-Single-Bit Flip Torture (`tests/verify_aegis.py`)
+| Target | Total Bits Flipped Individually | Halted & Rejected | Plaintext Bytes Leaked | Sticky HALT Latch Tripped |
+|---|---:|---:|---:|---:|
+| `CASCADE` Envelope (37 B msg → 173 B) | **1,384 / 1,384** | **1,384 (100.00%)** | **0** | **1,384 / 1,384** |
+| `IT-ONLY` Envelope (37 B msg → 173 B) | **1,384 / 1,384** | **1,384 (100.00%)** | **0** | **1,384 / 1,384** |
+| `vault.state` File (160 B) | **1,280 / 1,280** | **1,280 (100.00%)** | **0** | N/A (state rejected) |
+| Self-Binary Anti-Virus Manifest (`omega-aegis`) | 10 offsets + 5 manifest offsets | **15 / 15 (100.00%)** | N/A | N/A (`exit 77`) |
+| Shamir `(3, 5)` Shares (128 B each) | 7 offsets + dup + under-threshold | **9 / 9 (100.00%)** | **0** | N/A (`exit 82` / `2`) |
+| Live Horner ≠ Estrin CPU Fault Probe | 1-bit internal ALU fault | **1 / 1 (`trap 8`, `exit 108`)** | **0** | Hardware fail-stop |
+
+### 2. Cross-Platform Measured Performance (Pure Scalar OM-2 Under `dit 1`, Zero C / Zero SIMD)
+| Operation | Apple Silicon MacBook (`a64macos`, `130.11 KiB`) | DGX Spark Cortex-X925 `CPU 7` (`a64linux`, `92.31 KiB` static ELF) |
+|---|---:|---:|
+| **`OM-HELIX-1024` 512-bit Hash (64 KiB)** | `21.043 MB/s` (`47.521 ns/B`, `3.114 ms`) | **`30.241 MB/s`** (`33.068 ns/B`, `2.167 ms`) |
+| **`DM127-MAC` 64 KiB (2 lanes × Horner+Estrin = 4× evals)** | `39.035 MB/s` (`25.618 ns/B`, `1.679 ms`) | **`46.433 MB/s`** (`21.536 ns/B`, `1.411 ms`) |
+| **Full `CASCADE` AEAD (4 KiB: OTP + Helix + Dual DM127 + HelixMAC)** | `7.7580 MB/s` (`527.97 µs`) | **`11.040 MB/s`** (`371.02 µs`) |
+
+### 3. `OM-HELIX-1024` Strict Avalanche Criterion (256 trials × 1,024 bits)
+- Exact Round Invertibility: **`500 / 500` exact** (`invRound(round(s)) == s`)
+- Mean Bit-Flip Diffusion (Ideal = `50.000%`):
+  - Round 1: **`49.842%`**
+  - Round 2: **`49.989%`**
+  - Round 3: **`50.007%`**
+  - Round 24: **`49.935%`** (per-bit min/max across all 1,024 bits: `39.06%` / `60.55%`)
+
+### 4. Machine-Checked Lean 4 Proofs (`docs/proofs/OmegaAegisProof.lean`)
+Self-contained, zero-Mathlib, zero-`sorry`, zero-`native_decide` Lean 4.36.0 proof verified on DGX Spark AArch64 (`LEAN_EXIT=0`, `7.989 s`, `0` errors, `0` warnings, `20 / 20` theorems using strictly subsets of `[propext, Classical.choice, Quot.sound]`, `sha256: 27acc65d4c94308f3bf214f8d026affe304fed267a1d413630c0f91f29a2d068`) covering:
+1. `otp_bijective` & `otp_unique_key` — Shannon Perfect Secrecy ($I(M; C) = 0$)
+2. `dm127_single_block_nonzero` & `single_bit_not_dvd_m127` — 100% deterministic single-block 1-bit flip catch
+3. `AField.poly_roots_le_degree` — Lagrange root bound proved from scratch (establishes unconditional $\le (d/(p-1))^2$ forgery bound)
+4. `AField.shamir_t2_perfect_secrecy` — Zero-leakage Shamir secret sharing over any field
+5. `horner_eq_estrin_mod` & `estrin_fault_detected` — Exact equivalence of redundant Horner & Estrin evaluators + negative control
+6. `limb5_cols_lt_u64` & `limb5_mul_exact_mod_m127` — Exactness & zero-overflow proof of our 5-limb `(26,26,26,26,23)` `om/10_m127_field.om` multiplier (which caught a real edge case during design before coding!)
+7. `odd_group_bijective`, `xorshift17_bijective`, `xorshift29_bijective`, `toffoli_involutive`, `helix1024_round_bijective` — Exact 1024-bit bijectivity of `OM-HELIX-1024`
+8. `halt_latch_absorbing`, `pad_disjoint_monotonic`, `halted_trace_never_releases`, `broken_vault_leaks_after_tamper` — Fail-stop vault state machine safety + non-vacuity negative control
+9. `m127_lucas_lehmer_zero` — Kernel-checked 126-step Lucas-Lehmer primality witness for $M_{127} = 2^{127} - 1$
+
+See [`docs/evidence/lean4_receipt.txt`](docs/evidence/lean4_receipt.txt) for verbatim Lean 4 verification and axiom audit output.
+
+---
+
+## Quick Usage
+
+```sh
+# 1. Build native binary (auto-detects macOS a64macos or Linux a64linux)
+sh scripts/build.sh
+
+# 2. Run built-in boot self-test & live Horner!=Estrin hardware-fault trap probe
+./bin/omega-aegis-macos self-test
+./bin/omega-aegis-macos fault-probe    # exits 108 (trap 8)
+
+# 3. Generate 512-bit master key & OTP pad tape, initialize sender & receiver fail-stop states
+./bin/omega-aegis-macos keygen /tmp/master.key
+./bin/omega-aegis-macos padgen /tmp/otp.pad 65536
+./bin/omega-aegis-macos init /tmp/sender.state /tmp/master.key /tmp/otp.pad
+./bin/omega-aegis-macos init /tmp/receiver.state /tmp/master.key /tmp/otp.pad
+
+# 4. Seal (modes: it | cascade | pq) and Open
+./bin/omega-aegis-macos seal cascade /tmp/sender.state /tmp/master.key /tmp/otp.pad /tmp/plain.txt /tmp/msg.aegs
+./bin/omega-aegis-macos open /tmp/receiver.state /tmp/master.key /tmp/otp.pad /tmp/msg.aegs /tmp/out.txt
+
+# 5. Shamir (3, 5) threshold key split & combine over F_{2^127 - 1}
+./bin/omega-aegis-macos split 3 5 /tmp/master.key /tmp/keyshare
+./bin/omega-aegis-macos combine 3 /tmp/recovered.key /tmp/keyshare.1 /tmp/keyshare.3 /tmp/keyshare.5
+
+# 6. Seal & verify the omega-aegis binary itself against 1-bit virus patches
+./bin/omega-aegis-macos seal-file /tmp/master.key ./bin/omega-aegis-macos /tmp/aegis.agmf
+./bin/omega-aegis-macos verify-file /tmp/master.key ./bin/omega-aegis-macos /tmp/aegis.agmf
+
+# 7. Run full 7-suite verification & 4,048-bit exhaustive tamper torture
+python3 tests/verify_aegis.py
+```
+
+---
+
+## Repository Layout
+- [`om/00_common.om`](om/00_common.om) — Wolfram 5th-root-of-prime constants, I/O, constant-time primitives, `dit 1` / `scrub`.
+- [`om/10_m127_field.om`](om/10_m127_field.om) — Constant-time 5-limb `(26,26,26,26,23)` $\mathbb{F}_{2^{127}-1}$ arithmetic & Fermat inversion.
+- [`om/20_dm127_mac.om`](om/20_dm127_mac.om) — Dual-Mersenne-127 unconditional MAC with redundant Horner & Estrin fault trap.
+- [`om/30_helix1024.om`](om/30_helix1024.om) — Sovereign `OM-HELIX-1024` 1024-bit 4-strand sponge, 512-bit hash, XOF, and MAC.
+- [`om/40_shamir.om`](om/40_shamir.om) — Unconditional Shamir $(t, n)$ secret sharing over $\mathbb{F}_{2^{127}-1}$ with per-share seals.
+- [`om/50_aegis_vault.om`](om/50_aegis_vault.om) — `AEGS` envelope, `IT-ONLY`/`CASCADE`/`PQ-SPONGE`, sticky HALT `vault.state`, boot self-test.
+- [`om/60_cli.om`](om/60_cli.om) — Standalone zero-libc CLI & native benchmark.
+- [`docs/proofs/OmegaAegisProof.lean`](docs/proofs/OmegaAegisProof.lean) — Self-contained Lean 4 machine-checked proofs.
+- [`docs/evidence/wolfram_receipts.md`](docs/evidence/wolfram_receipts.md) — Verbatim Wolfram mathematical receipts.
+- [`docs/evidence/verification_results.json`](docs/evidence/verification_results.json) — Apple Silicon macOS verification receipt.
+- [`docs/evidence/spark_verification_results.json`](docs/evidence/spark_verification_results.json) — DGX Spark Linux AArch64 verification receipt.
+- [`docs/evidence/lean4_receipt.txt`](docs/evidence/lean4_receipt.txt) — Verbatim Lean 4 proof & `#print axioms` output.
+- [`docs/evidence/HELIX1024SUMS.txt`](docs/evidence/HELIX1024SUMS.txt) — Sovereign zero-SHA `OM-HELIX-1024` 512-bit source & receipt digests.
+- [`docs/evidence/SHA256SUMS.txt`](docs/evidence/SHA256SUMS.txt) — Standard `shasum -a 256 -c` integrity manifest (verify from repo root).
+- [`tests/aegis_ref.py`](tests/aegis_ref.py) — Clean-room independent Python mathematical oracle.
+- [`tests/verify_aegis.py`](tests/verify_aegis.py) — 7-suite verification, 4,048-bit exhaustive tamper torture, and SAC cryptanalysis.

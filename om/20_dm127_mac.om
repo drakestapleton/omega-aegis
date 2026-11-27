@@ -1,0 +1,262 @@
+note SPDX-License-Identifier: Apache-2.0
+note 20_dm127_mac.om: Unconditional Dual-Mersenne-127 Universal Polynomial MAC (DM127-MAC)
+note with redundant Horner + Even/Odd Estrin fault-detection verifier.
+note Survives both Quantum Computers and P = NP (zero computational hardness assumptions).
+
+global dmR ulong 5
+global dmQ ulong 5
+global dmS ulong 5
+global dmH ulong 5
+global dmE ulong 5
+global dmO ulong 5
+global dmPend ulong 5
+global dmHasPend ulong 1
+global dmFaultInject ulong 1
+
+text tErrHornerEstrin "AEGIS_FAULT_HALT: HORNER_ESTRIN_MISMATCH\n"
+
+fn dm127_clear_lane to void
+for i ulong 5
+  put dmR i 0
+  put dmQ i 0
+  put dmS i 0
+  put dmH i 0
+  put dmE i 0
+  put dmO i 0
+  put dmPend i 0
+end
+put dmHasPend 0 0
+end
+
+note Load lane key (r in F_p*, s in F_p) from 32 bytes in a local buffer
+fn dm127_lane_init_buf keyBuf view uchar * off ulong to void
+r = new ulong 5 0
+q = new ulong 5 0
+s = new ulong 5 0
+m127_key_from16 r keyBuf off 1
+m127_sq q r
+m127_key_from16 s keyBuf add off 16 0
+for i ulong 5
+  put dmR i get r i
+  put dmQ i get q i
+  put dmS i get s i
+  put dmH i 0
+  put dmE i 0
+  put dmO i 0
+  put dmPend i 0
+end
+put dmHasPend 0 0
+m127_zero r
+m127_zero q
+m127_zero s
+end
+
+note Load lane key directly from global gPad[padOff .. padOff+32) (avoids passing global as arg)
+fn dm127_lane_init_gPad padOff ulong to void
+k32 = new uchar 32 0
+for i ulong 32
+  put k32 i get gPad add padOff i
+end
+dm127_lane_init_buf k32 0
+zeroBytes k32 32
+end
+
+note Absorb one canonical F_{M127} block into BOTH Horner and Estrin evaluators
+fn dm127_lane_absorb blk view ulong 5 to void
+r = new ulong 5 0
+q = new ulong 5 0
+h = new ulong 5 0
+t = new ulong 5 0
+e = new ulong 5 0
+o = new ulong 5 0
+p0 = new ulong 5 0
+for i ulong 5
+  put r i get dmR i
+  put q i get dmQ i
+  put h i get dmH i
+end
+note 1. Horner step: H = (H + blk) * r
+m127_add t h blk
+m127_mul h t r
+for i ulong 5
+  put dmH i get h i
+end
+note 2. Independent Even/Odd Estrin step matching Lean 4 `estrinPair`
+if eq get dmHasPend 0 0
+  for i ulong 5
+    put dmPend i get blk i
+  end
+  put dmHasPend 0 1
+else
+  for i ulong 5
+    put e i get dmE i
+    put o i get dmO i
+    put p0 i get dmPend i
+  end
+  note E' = (E + m0) * r^2
+  m127_add t e p0
+  m127_mul e t q
+  note O' = O * r^2 + m1 * r
+  m127_mul t o q
+  m127_mul h blk r
+  m127_add o t h
+  for i ulong 5
+    put dmE i get e i
+    put dmO i get o i
+    put dmPend i 0
+  end
+  put dmHasPend 0 0
+end
+m127_zero r
+m127_zero q
+m127_zero h
+m127_zero t
+m127_zero e
+m127_zero o
+m127_zero p0
+end
+
+note Absorb arbitrary byte slice from global gOut[startOff .. startOff+n)
+fn dm127_absorb_gOut startOff ulong n ulong to void
+blk = new ulong 5 0
+tmp = new uchar 16 0
+pos = ulong 0
+while lt pos n bound 16384
+  remn = sub n pos
+  clen = remn
+  if gt clen 15
+    clen = ulong 15
+  end
+  for j ulong 16
+    put tmp j uchar 0
+  end
+  for j ulong clen bound 15
+    put tmp j get gOut add add startOff pos j
+  end
+  put tmp clen uchar 1
+  lo = loadLE64 tmp 0
+  hi = loadLE64 tmp 8
+  m127_from_u64x2 blk lo hi
+  dm127_lane_absorb blk
+  pos = add pos clen
+end
+m127_zero blk
+zeroBytes tmp 16
+end
+
+note Absorb arbitrary byte slice from global gFileBuf[startOff .. startOff+n)
+fn dm127_absorb_gFileBuf startOff ulong n ulong to void
+blk = new ulong 5 0
+tmp = new uchar 16 0
+pos = ulong 0
+while lt pos n bound 16384
+  remn = sub n pos
+  clen = remn
+  if gt clen 15
+    clen = ulong 15
+  end
+  for j ulong 16
+    put tmp j uchar 0
+  end
+  for j ulong clen bound 15
+    put tmp j get gFileBuf add add startOff pos j
+  end
+  put tmp clen uchar 1
+  lo = loadLE64 tmp 0
+  hi = loadLE64 tmp 8
+  m127_from_u64x2 blk lo hi
+  dm127_lane_absorb blk
+  pos = add pos clen
+end
+m127_zero blk
+zeroBytes tmp 16
+end
+
+note Absorb explicit domain and length sentinel blocks (eliminates split/truncation ambiguity)
+fn dm127_absorb_domain adLen ulong ctLen ulong to void
+blk = new ulong 5 0
+m127_from_u64x2 blk adLen 0x444d313237
+dm127_lane_absorb blk
+m127_from_u64x2 blk ctLen 0x4145474953
+dm127_lane_absorb blk
+m127_zero blk
+end
+
+note Finalize lane, enforce Horner == Estrin fault check (trap 8 on mismatch), add one-time pad s
+fn dm127_lane_finish dst edit uchar * dstOff ulong to void
+r = new ulong 5 0
+h = new ulong 5 0
+e = new ulong 5 0
+o = new ulong 5 0
+p0 = new ulong 5 0
+t1 = new ulong 5 0
+t2 = new ulong 5 0
+for i ulong 5
+  put r i get dmR i
+  put h i get dmH i
+  put e i get dmE i
+  put o i get dmO i
+  put p0 i get dmPend i
+end
+if eq get dmHasPend 0 1
+  note Odd total blocks: estrin = (E + m_last)*r + O*r
+  m127_add t1 e p0
+  m127_mul e t1 r
+  m127_mul t2 o r
+  m127_add t1 e t2
+else
+  note Even total blocks: estrin = E + O
+  m127_add t1 e o
+end
+note Optional explicit fault-injection hook (0 in normal operation; 1 only in `fault-probe`)
+if eq get dmFaultInject 0 1
+  put t1 0 xor get t1 0 1
+  m127_fold_canon t1
+end
+ok = m127_eq_ct h t1
+if ne ok 1
+  dm127_clear_lane
+  zeroGlobalSecrets
+  printErr tErrHornerEstrin
+  trap 8
+end
+note Add one-time mask s mod M127 and store canonical 16-byte tag
+for i ulong 5
+  put t2 i get dmS i
+end
+m127_add t1 h t2
+m127_store16 dst dstOff t1
+m127_zero r
+m127_zero h
+m127_zero e
+m127_zero o
+m127_zero p0
+m127_zero t1
+m127_zero t2
+dm127_clear_lane
+end
+
+note Compute 32-byte Dual-Mersenne-127 MAC into global gTagA[0..32)
+note Authenticates gOut[0..72) (header), gOut[72..72+adLen) (AD), gOut[72+adLen..72+adLen+ctLen) (CT)
+note Consumes 64 bytes of fresh single-use pad at gPad[padOff .. padOff+64)
+fn dm127_mac_gOut padOff ulong adLen ulong ctLen ulong to void
+tag = new uchar 32 0
+note Lane 1: gPad[padOff .. padOff+32)
+dm127_lane_init_gPad padOff
+dm127_absorb_gOut 0 72
+dm127_absorb_gOut 72 adLen
+dm127_absorb_gOut add 72 adLen ctLen
+dm127_absorb_domain adLen ctLen
+dm127_lane_finish tag 0
+note Lane 2: gPad[padOff+32 .. padOff+64)
+dm127_lane_init_gPad add padOff 32
+dm127_absorb_gOut 0 72
+dm127_absorb_gOut 72 adLen
+dm127_absorb_gOut add 72 adLen ctLen
+dm127_absorb_domain adLen ctLen
+dm127_lane_finish tag 16
+for i ulong 32
+  put gTagA i get tag i
+end
+zeroBytes tag 32
+end

@@ -1,0 +1,249 @@
+note SPDX-License-Identifier: Apache-2.0
+note 10_m127_field.om: Constant-time prime field F_{2^127 - 1} arithmetic in 5 limbs (26, 26, 26, 26, 23).
+note Matches Lean 4 verified model `OmegaAegisProof.mulLimb5` (zero u64 overflow, canonical < 2^127 - 1).
+
+fn m127_zero dst edit ulong 5 to void
+for i ulong 5
+  put dst i 0
+end
+end
+
+fn m127_one dst edit ulong 5 to void
+put dst 0 1
+put dst 1 0
+put dst 2 0
+put dst 3 0
+put dst 4 0
+end
+
+fn m127_copy dst edit ulong 5 src view ulong 5 to void
+for i ulong 5
+  put dst i get src i
+end
+end
+
+note Single carry pass matching Lean 4 `carryPass` (only 2 live registers!)
+fn m127_carry_pass a edit ulong 5 to void
+c = get a 0
+put a 0 and c M26
+c = add get a 1 shr c 26
+put a 1 and c M26
+c = add get a 2 shr c 26
+put a 2 and c M26
+c = add get a 3 shr c 26
+put a 3 and c M26
+c = add get a 4 shr c 26
+put a 4 and c M23
+put a 0 add get a 0 shr c 23
+end
+
+note Constant-time canonical fold: assumes a[0..3] < 2^26, a[4] < 2^23.
+note Maps the unique non-canonical representation (2^127 - 1) to 0 without branches.
+fn m127_fold_canon a edit ulong 5 to void
+all = xor get a 0 M26
+all = or all xor get a 1 M26
+all = or all xor get a 2 M26
+all = or all xor get a 3 M26
+all = or all xor get a 4 M23
+note nz == 0 iff a == 2^127 - 1; keep is 0 when a == 2^127 - 1, all-ones otherwise
+nz = or all sub 0 all
+top = shr nz 63
+keep = sub 0 top
+for i ulong 5
+  put a i and get a i keep
+end
+end
+
+note Constant-time full canonical reduction matching Lean 4 `limb5_reduce_canonical`
+fn m127_reduce_full a edit ulong 5 to void
+m127_carry_pass a
+m127_carry_pass a
+f0 = get a 0
+put a 0 and f0 M26
+put a 1 add get a 1 shr f0 26
+m127_fold_canon a
+end
+
+fn m127_add dst edit ulong 5 a view ulong 5 b view ulong 5 to void
+for i ulong 5
+  put dst i add get a i get b i
+end
+m127_reduce_full dst
+end
+
+note Constant-time subtraction: dst = (a + (M127 - b)) mod M127 (never underflows)
+fn m127_sub dst edit ulong 5 a view ulong 5 b view ulong 5 to void
+put dst 0 add get a 0 sub M26 get b 0
+put dst 1 add get a 1 sub M26 get b 1
+put dst 2 add get a 2 sub M26 get b 2
+put dst 3 add get a 3 sub M26 get b 3
+put dst 4 add get a 4 sub M23 get b 4
+m127_reduce_full dst
+end
+
+note Split column helpers keep live registers tiny (<= 6 registers each)
+fn m127_col0 a view ulong 5 b view ulong 5 to ulong
+p = mul get a 0 get b 0
+w = add mul get a 1 get b 4 mul get a 2 get b 3
+w = add w mul get a 3 get b 2
+w = add w mul get a 4 get b 1
+ret add p shl w 3
+end
+
+fn m127_col1 a view ulong 5 b view ulong 5 to ulong
+p = add mul get a 0 get b 1 mul get a 1 get b 0
+w = add mul get a 2 get b 4 mul get a 3 get b 3
+w = add w mul get a 4 get b 2
+ret add p shl w 3
+end
+
+fn m127_col2 a view ulong 5 b view ulong 5 to ulong
+p = add mul get a 0 get b 2 mul get a 1 get b 1
+p = add p mul get a 2 get b 0
+w = add mul get a 3 get b 4 mul get a 4 get b 3
+ret add p shl w 3
+end
+
+fn m127_col3 a view ulong 5 b view ulong 5 to ulong
+p = add mul get a 0 get b 3 mul get a 1 get b 2
+p = add p mul get a 2 get b 1
+p = add p mul get a 3 get b 0
+w = mul get a 4 get b 4
+ret add p shl w 3
+end
+
+fn m127_col4 a view ulong 5 b view ulong 5 to ulong
+p = add mul get a 0 get b 4 mul get a 1 get b 3
+p = add p mul get a 2 get b 2
+p = add p mul get a 3 get b 1
+p = add p mul get a 4 get b 0
+ret p
+end
+
+note Exact 5-limb modular multiplication matching Lean 4 theorem `limb5_mul_exact_mod_m127`
+fn m127_mul dst edit ulong 5 a view ulong 5 b view ulong 5 to void
+put dst 0 m127_col0 a b
+put dst 1 m127_col1 a b
+put dst 2 m127_col2 a b
+put dst 3 m127_col3 a b
+put dst 4 m127_col4 a b
+m127_reduce_full dst
+end
+
+fn m127_sq dst edit ulong 5 a view ulong 5 to void
+t1 = new ulong 5 0
+t2 = new ulong 5 0
+m127_copy t1 a
+m127_copy t2 a
+m127_mul dst t1 t2
+m127_zero t1
+m127_zero t2
+end
+
+note Constant-time Fermat inversion: a^(2^127 - 3) mod (2^127 - 1).
+note Wolfram Receipt 3: p - 2 = 0x7ffffffffffffffffffffffffffffffd (all 127 bits = 1 except bit 1 = 0).
+fn m127_inv dst edit ulong 5 a view ulong 5 to void
+base = new ulong 5 0
+acc = new ulong 5 0
+tmp = new ulong 5 0
+m127_copy base a
+m127_one acc
+for step ulong 127
+  bit = sub 126 step
+  m127_sq tmp acc
+  m127_copy acc tmp
+  if ne bit 1
+    m127_mul tmp acc base
+    m127_copy acc tmp
+  end
+end
+m127_copy dst acc
+m127_zero base
+m127_zero acc
+m127_zero tmp
+end
+
+fn m127_is_zero_ct a view ulong 5 to ulong
+orv = or get a 0 get a 1
+orv = or orv get a 2
+orv = or orv get a 3
+orv = or orv get a 4
+nz = or orv sub 0 orv
+top = shr nz 63
+ret xor top 1
+end
+
+fn m127_eq_ct a view ulong 5 b view ulong 5 to ulong
+all = xor get a 0 get b 0
+all = or all xor get a 1 get b 1
+all = or all xor get a 2 get b 2
+all = or all xor get a 3 get b 3
+all = or all xor get a 4 get b 4
+nz = or all sub 0 all
+top = shr nz 63
+ret xor top 1
+end
+
+note Unpack two 64-bit words (lo, hi with hi < 2^63) into 5 canonical limbs
+fn m127_from_u64x2 dst edit ulong 5 lo ulong hi ulong to void
+put dst 0 and lo M26
+put dst 1 and shr lo 26 M26
+l2 = or shr lo 52 shl and hi 0x3fff 12
+put dst 2 and l2 M26
+put dst 3 and shr hi 14 M26
+put dst 4 and shr hi 40 M23
+m127_fold_canon dst
+end
+
+note Pack 5 canonical limbs into 16 little-endian bytes (MSB bit 127 always 0)
+fn m127_store16 dst edit uchar * off ulong a view ulong 5 to void
+lo = or get a 0 shl get a 1 26
+lo = or lo shl and get a 2 0xfff 52
+hi = or shr get a 2 12 shl get a 3 14
+hi = or hi shl get a 4 40
+storeLE64 dst off lo
+storeLE64 dst add off 8 hi
+end
+
+note Strict canonical 16-byte decode: returns 1 if valid (< 2^127 - 1), 0 if non-canonical (>= 2^127 - 1)
+fn m127_load16_strict dst edit ulong 5 buf view uchar * off ulong to ulong
+lo = loadLE64 buf off
+hi = loadLE64 buf add off 8
+if ne and hi 0x8000000000000000 0
+  m127_zero dst
+  ret 0
+end
+if and eq lo 0xffffffffffffffff eq hi 0x7fffffffffffffff
+  m127_zero dst
+  ret 0
+end
+m127_from_u64x2 dst lo hi
+ret 1
+end
+
+note Injective 0..15-byte chunk loader with 0x01 sentinel byte at index n (result strictly in [1, 2^121 - 1])
+fn m127_load_chunk15 dst edit ulong 5 buf view uchar * off ulong n ulong to void
+tmp = new uchar 16 0
+for i ulong n bound 15
+  put tmp i get buf add off i
+end
+put tmp n uchar 1
+lo = loadLE64 tmp 0
+hi = loadLE64 tmp 8
+m127_from_u64x2 dst lo hi
+end
+
+note Derive a field element from 16 uniform pad bytes; if forceNonZero == 1, map 0 -> 1 in constant time
+fn m127_key_from16 dst edit ulong 5 raw view uchar * off ulong forceNonZero ulong to void
+lo = loadLE64 raw off
+hi = and loadLE64 raw add off 8 0x7fffffffffffffff
+m127_from_u64x2 dst lo hi
+if eq forceNonZero 1
+  isz = m127_is_zero_ct dst
+  put dst 0 or get dst 0 isz
+end
+end
+
+fn m127_from_u64 dst edit ulong 5 v ulong to void
+m127_from_u64x2 dst v 0
+end

@@ -1,0 +1,288 @@
+note SPDX-License-Identifier: Apache-2.0
+note 30_helix1024.om: OM-HELIX-1024 — Sovereign 1024-bit 4-strand braided Algebraic-ARX +
+note Odd-Group (a + b + 2ab) + Cross-Strand Toffoli Sponge Permutation.
+note Zero SHA, zero AES, zero ChaCha, zero lookup tables.
+note Rate = 256 bits (32 B), Capacity = 768 bits (96 B), 24 rounds.
+note Post-quantum targets (under P != NP): 256-bit collision (2^(c/3)), 384-bit preimage (2^(c/2)), 256-bit key recovery (512-bit key).
+note Round bijectivity machine-proved in Lean 4 (`OmegaAegisProof.helix1024_round_bijective`).
+
+global hxS ulong 16
+global hxBuf uchar 32
+global hxPos ulong 1
+
+fn hx_clear to void
+for i ulong 16
+  put hxS i 0
+end
+for i ulong 32
+  put hxBuf i uchar 0
+end
+put hxPos 0 0
+end
+
+note 4-lane bijective quarter-mix matching Lean 4 `OmegaAegisProof.hxQmix`
+fn hx_qmix i0 ulong i1 ulong i2 ulong i3 ulong to void
+a = get hxS i0
+b = get hxS i1
+c = get hxS i2
+d = get hxS i3
+a = add add a b shl mul a b 1
+d = rotr xor d a 32
+c = add add c d shl mul c d 1
+b = rotr xor b c 24
+a = add a b
+a = xor a shr a 17
+d = rotr xor d a 16
+c = add c d
+c = xor c shr c 29
+b = rotr xor b c 63
+put hxS i0 a
+put hxS i1 b
+put hxS i2 c
+put hxS i3 d
+end
+
+note Single bijective round matching Lean 4 `OmegaAegisProof.helix1024Round`
+fn hx_round r ulong to void
+tmp = new ulong 16 0
+rc0 = get hxRC mul r 2
+rc1 = get hxRC add mul r 2 1
+note 1. Round-constant injection (Wolfram fifth-roots of primes)
+put hxS 0 xor get hxS 0 rc0
+put hxS 5 add get hxS 5 rc1
+put hxS 10 xor get hxS 10 rotl rc0 19
+put hxS 15 add get hxS 15 rotl rc1 37
+note 2. Four parallel strands
+hx_qmix 0 1 2 3
+hx_qmix 4 5 6 7
+hx_qmix 8 9 10 11
+hx_qmix 12 13 14 15
+note 3. Four cross-strand diagonals
+hx_qmix 0 5 10 15
+hx_qmix 4 9 14 3
+hx_qmix 8 13 2 7
+hx_qmix 12 1 6 11
+note 4. Cross-strand quadratic Toffoli involution
+put hxS 0 xor get hxS 0 and get hxS 5 get hxS 10
+put hxS 4 xor get hxS 4 and get hxS 9 get hxS 14
+put hxS 8 xor get hxS 8 and get hxS 13 get hxS 2
+put hxS 12 xor get hxS 12 and get hxS 1 get hxS 6
+note 5. Cyclic lane twist: new[i] = old[(i + 5) mod 16]
+for i ulong 16
+  put tmp i get hxS and add i 5 15
+end
+for i ulong 16
+  put hxS i get tmp i
+  put tmp i 0
+end
+end
+
+fn hx_permute to void
+for r ulong 24
+  hx_round r
+end
+end
+
+fn hx_sponge_init domain ulong to void
+hx_init_tables
+for i ulong 16
+  put hxS i get hxIV i
+end
+put hxS 15 xor get hxS 15 domain
+for i ulong 32
+  put hxBuf i uchar 0
+end
+put hxPos 0 0
+end
+
+fn hx_absorb_block to void
+tmp = new uchar 32 0
+for i ulong 32
+  put tmp i get hxBuf i
+  put hxBuf i uchar 0
+end
+put hxS 0 xor get hxS 0 loadLE64 tmp 0
+put hxS 1 xor get hxS 1 loadLE64 tmp 8
+put hxS 2 xor get hxS 2 loadLE64 tmp 16
+put hxS 3 xor get hxS 3 loadLE64 tmp 24
+put hxPos 0 0
+zeroBytes tmp 32
+hx_permute
+end
+
+fn hx_absorb_byte b uchar to void
+p = get hxPos 0
+put hxBuf p b
+p = add p 1
+put hxPos 0 p
+if eq p 32
+  hx_absorb_block
+end
+end
+
+fn hx_absorb_u64 v ulong to void
+hx_absorb_byte uchar and v 255
+hx_absorb_byte uchar and shr v 8 255
+hx_absorb_byte uchar and shr v 16 255
+hx_absorb_byte uchar and shr v 24 255
+hx_absorb_byte uchar and shr v 32 255
+hx_absorb_byte uchar and shr v 40 255
+hx_absorb_byte uchar and shr v 48 255
+hx_absorb_byte uchar and shr v 56 255
+end
+
+fn hx_absorb_local buf view uchar * off ulong n ulong to void
+for i ulong n bound 65536
+  hx_absorb_byte get buf add off i
+end
+end
+
+fn hx_absorb_gKey to void
+for i ulong 64
+  hx_absorb_byte get gKey i
+end
+end
+
+fn hx_absorb_gNonce to void
+for i ulong 32
+  hx_absorb_byte get gNonce i
+end
+end
+
+fn hx_absorb_gOut off ulong n ulong to void
+for i ulong n bound 70144
+  hx_absorb_byte get gOut add off i
+end
+end
+
+fn hx_absorb_gFileBuf off ulong n ulong to void
+for i ulong n bound 262144
+  hx_absorb_byte get gFileBuf add off i
+end
+end
+
+fn hx_absorb_gState off ulong n ulong to void
+for i ulong n bound 160
+  hx_absorb_byte get gState add off i
+end
+end
+
+note 10*1 domain-separated sponge padding (padByte has bit 7 == 0)
+fn hx_pad_and_finalize padByte uchar to void
+p = get hxPos 0
+put hxBuf p padByte
+put hxBuf 31 or get hxBuf 31 uchar 0x80
+hx_absorb_block
+end
+
+fn hx_squeeze32_local dst edit uchar * off ulong to void
+storeLE64 dst off get hxS 0
+storeLE64 dst add off 8 get hxS 1
+storeLE64 dst add off 16 get hxS 2
+storeLE64 dst add off 24 get hxS 3
+hx_permute
+end
+
+note 512-bit (64-byte) post-quantum hash of gFileBuf[0..n) -> gTmp64[0..64) (ZERO SHA!)
+fn hx_hash512_gFileBuf n ulong to void
+out64 = new uchar 64 0
+hx_sponge_init 0x4841534835313201
+hx_absorb_gFileBuf 0 n
+hx_pad_and_finalize uchar 0x06
+hx_squeeze32_local out64 0
+hx_squeeze32_local out64 32
+for i ulong 64
+  put gTmp64 i get out64 i
+end
+zeroBytes out64 64
+hx_clear
+end
+
+note 512-bit (64-byte) post-quantum hash of a local buffer -> dst64[0..64)
+fn hx_hash512_local dst64 edit uchar * src view uchar * n ulong to void
+hx_sponge_init 0x4841534835313201
+hx_absorb_local src 0 n
+hx_pad_and_finalize uchar 0x06
+hx_squeeze32_local dst64 0
+hx_squeeze32_local dst64 32
+hx_clear
+end
+
+fn hx_xor_chunk gOff ulong ks view uchar 32 n ulong to void
+for j ulong n bound 32
+  idx = add gOff j
+  put gOut idx xor get gOut idx get ks j
+end
+end
+
+note Keystream XOR into gOut[ctOff .. ctOff+ctLen) bound to gKey, gNonce, and gOut[0..40) header
+fn hx_xof_xor_gOut ctOff ulong ctLen ulong to void
+ks = new uchar 32 0
+hx_sponge_init 0x584f465354524d02
+hx_absorb_gKey
+hx_absorb_gNonce
+hx_absorb_gOut 0 40
+hx_pad_and_finalize uchar 0x2d
+pos = ulong 0
+while lt pos ctLen bound 4096
+  hx_squeeze32_local ks 0
+  clen = sub ctLen pos
+  if gt clen 32
+    clen = ulong 32
+  end
+  hx_xor_chunk add ctOff pos ks clen
+  pos = add pos clen
+end
+zeroBytes ks 32
+hx_clear
+end
+
+note 256-bit (32-byte) OM-HELIX-1024 keyed MAC over gOut[0..72+adLen+ctLen) -> gTagB[0..32)
+fn hx_mac256_gOut adLen ulong ctLen ulong to void
+tag = new uchar 32 0
+hx_sponge_init 0x4d41433235364203
+hx_absorb_gKey
+hx_absorb_gOut 0 add 72 add adLen ctLen
+hx_absorb_u64 adLen
+hx_absorb_u64 ctLen
+hx_pad_and_finalize uchar 0x1f
+hx_squeeze32_local tag 0
+for i ulong 32
+  put gTagB i get tag i
+end
+zeroBytes tag 32
+hx_clear
+end
+
+note 512-bit (64-byte) keyed state MAC over gState[0..96) -> gTmp64[0..64)
+fn hx_state_mac512 to void
+mac = new uchar 64 0
+hx_sponge_init 0x53544154454d4104
+hx_absorb_gKey
+hx_absorb_gState 0 96
+hx_pad_and_finalize uchar 0x3a
+hx_squeeze32_local mac 0
+hx_squeeze32_local mac 32
+for i ulong 64
+  put gTmp64 i get mac i
+end
+zeroBytes mac 64
+hx_clear
+end
+
+note 512-bit (64-byte) keyed MAC over gFileBuf[0..n) -> gTmp64[0..64) (for binary/file manifest sealing)
+fn hx_file_mac512 n ulong to void
+mac = new uchar 64 0
+hx_sponge_init 0x46494c454d414305
+hx_absorb_gKey
+hx_absorb_gFileBuf 0 n
+hx_absorb_u64 n
+hx_pad_and_finalize uchar 0x25
+hx_squeeze32_local mac 0
+hx_squeeze32_local mac 32
+for i ulong 64
+  put gTmp64 i get mac i
+end
+zeroBytes mac 64
+hx_clear
+end

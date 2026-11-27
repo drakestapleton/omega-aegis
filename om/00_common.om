@@ -1,0 +1,326 @@
+om2
+note SPDX-License-Identifier: Apache-2.0
+note 00_common.om: Core constants, Wolfram-verified fifth-root-of-prime IV & RC tables,
+note zero-allocation buffered I/O, constant-time primitives, dit/scrub wrappers, and halt helpers.
+
+const AEGIS_MAX_BUF ulong 1048576
+const AEGIS_MAX_MSG ulong 65536
+const AEGIS_PAD_MAX ulong 131072
+const AEGIS_STATE_LEN ulong 160
+const AEGIS_FRAME_HDR ulong 64
+
+note Exit / fail-stop status codes
+const EXIT_OK int 0
+const EXIT_USAGE int 2
+const EXIT_IO int 3
+const EXIT_HALT_TAMPER int 77
+const EXIT_HALT_LATCHED int 78
+const EXIT_HALT_REPLAY int 79
+const EXIT_HALT_PAD_EXHAUST int 80
+const EXIT_HALT_NONCANON int 81
+const EXIT_HALT_SHARE int 82
+
+note Operation modes in envelope header
+const MODE_IT_ONLY uchar 1
+const MODE_CASCADE uchar 2
+const MODE_PQ_SPONGE uchar 3
+
+note M127 5-limb (26, 26, 26, 26, 23) masks
+const M26 ulong 0x3ffffff
+const M23 ulong 0x7fffff
+
+note Global I/O & working slabs (declared first for zero heap allocation)
+global ioOut uchar 65536
+global ioOutPos ulong 1
+global ioArg uchar 256
+global ioArg2 uchar 256
+global ioArg3 uchar 256
+global ioArg4 uchar 256
+global ioArg5 uchar 256
+global ioArg6 uchar 256
+
+note Master working buffers (zeroed & scrubbed before exit)
+global gMsg uchar 65536
+global gAd uchar 4096
+global gOut uchar 70144
+global gKey uchar 64
+global gNonce uchar 32
+global gPad uchar 131072
+global gState uchar 160
+global gTmp64 uchar 64
+global gTmp32 uchar 32
+global gTagA uchar 32
+global gTagB uchar 32
+global gFileBuf uchar 262144
+
+note OM-HELIX-1024 IV[0..15] and RC[0..47] loaded from Wolfram 5th-root-of-prime hex strings
+global hxIV ulong 16
+global hxRC ulong 48
+global hxInitDone ulong 1
+
+note Wolfram-verified floor(2^64 * frac(Prime[k]^(1/5))) for k = 1..16 (IV) and k = 17..64 (RC)
+text hxIVHex "2611186bae67496a3ee8390d43955aec6135f68d4c0cbb6f79cc45195cf5b7a49d8a7a877bf94ab1ab9750f40485ef65c328bcae5c6ed363cd4ec427c55bb231df469d1fbec4ad12f604b088ed546037fcc25d1b4ab3d2c20f15a6f71eca28c61a04960a67eac2571f2ad772afdeb38e28ea9ea1729afc53365d0446c226dfea"
+text hxRCHex1 "42a47e4d760c677546836f3ed7cde648518bf75164f562a958786ef6213fa0f55bd0de21dd3454f6656e36ec5e9b86736b853653315b0681743a9e7509493fb47f233469f8a896b58452eb053cc3bd7e86db0f3bfa5c695d8bcdb563d00b36c88e38e0e4180ccee192f47092b35c0163a287750ac0e0f50ba6b9c0575af3d994"
+text hxRCHex2 "acd50167b0cfa197aed1eab5197f3f7eb86dfa023654cbe9ba4a0c22592c792dbfc09e03dc06a34dc50d0fa7d2404031c87f52fd3a26ac87cd8b89d1dcc5913ed27461d97b7ab32fd40fd701a24fc27bdbe4323469a6010cdd6af2d852827379e06ed5aca4bb1d45e1ec15cdc96c5a26ea9d53f53cc0adb9f2eb85e1c9f4bbba"
+text hxRCHex3 "f59be8be11b58618f6f0782f6a50748ff9928368d43de66dfd746d2a45589635febb4b6fea6a21a604fdd1ecf7ca2d6a08a6f81fbc73857f0c3ec688de307dfe0fc5f1da891215c910ef6b6e2cb4ee3314616dd7551007ea16a4fafbad6d136117c448da7a4c1cf31d48e93e3f2d169b24c3282f927eb83926d93d0a034652fa"
+
+text hexTbl "0123456789abcdef"
+text devUrandom "/dev/urandom"
+text tNl "\n"
+text tSpace " "
+text tEq "="
+
+fn hexNibble c uchar to ulong
+if and ge c 48 le c 57
+  ret ulong sub c 48
+end
+if and ge c 97 le c 102
+  ret add 10 ulong sub c 97
+end
+if and ge c 65 le c 70
+  ret add 10 ulong sub c 65
+end
+trap 8
+end
+
+fn parseHex64 s view uchar * off ulong to ulong
+v = ulong 0
+for i ulong 16
+  nib = hexNibble get s add off i
+  v = or shl v 4 nib
+end
+ret v
+end
+
+fn hx_init_tables to void
+if eq get hxInitDone 0 1
+  ret
+end
+for i ulong 16
+  put hxIV i parseHex64 hxIVHex mul i 16
+end
+for i ulong 16
+  put hxRC i parseHex64 hxRCHex1 mul i 16
+end
+for i ulong 16
+  put hxRC add 16 i parseHex64 hxRCHex2 mul i 16
+end
+for i ulong 16
+  put hxRC add 32 i parseHex64 hxRCHex3 mul i 16
+end
+put hxInitDone 0 1
+end
+
+fn wrFd fd int s view uchar * n ulong to void
+pos = ulong 0
+while lt pos n bound 1048576
+  k = write fd s pos sub n pos
+  if le k 0
+    ret
+  end
+  pos = add pos ulong k
+end
+end
+
+fn printStr s view uchar * to void
+wrFd 1 s len s
+end
+
+fn printErr s view uchar * to void
+wrFd 2 s len s
+end
+
+fn printHex fd int buf view uchar * n ulong to void
+hb = new uchar 2 0
+for i ulong n bound 131072
+  b = get buf i
+  hi = shr b 4
+  lo = and b 15
+  put hb 0 get hexTbl ulong hi
+  put hb 1 get hexTbl ulong lo
+  wrFd fd hb 2
+end
+end
+
+fn printU64 fd int v ulong to void
+db = new uchar 24 0
+if eq v 0
+  put db 0 uchar 48
+  wrFd fd db 1
+  ret
+end
+pos = ulong 24
+cur = v
+while gt cur 0 bound 24
+  pos = sub pos 1
+  d = rem cur 10
+  put db pos uchar add 48 d
+  cur = div cur 10
+end
+cnt = sub 24 pos
+tmp = new uchar 24 0
+for i ulong cnt bound 24
+  put tmp i get db add pos i
+end
+wrFd fd tmp cnt
+end
+
+fn rdRandom dst edit uchar * n ulong to int
+fd = fopen devUrandom 0 len devUrandom 0 0
+if lt fd 0
+  ret -1
+end
+pos = ulong 0
+while lt pos n bound 131072
+  k = read int fd dst pos sub n pos
+  if le k 0
+    c0 = fclose int fd
+    ret -2
+  end
+  pos = add pos ulong k
+end
+c1 = fclose int fd
+ret 0
+end
+
+fn readFileAll path view uchar * plen ulong dst edit uchar * cap ulong to long
+fd = fopen path 0 plen 0 0
+if lt fd 0
+  ret -1
+end
+pos = ulong 0
+while lt pos cap bound 262144
+  k = read int fd dst pos sub cap pos
+  if lt k 0
+    c0 = fclose int fd
+    ret -2
+  end
+  if eq k 0
+    c1 = fclose int fd
+    ret long pos
+  end
+  pos = add pos ulong k
+end
+note Check if file has extra bytes past capacity (fail closed rather than silently truncating!)
+extra = new uchar 1 0
+k2 = read int fd extra 0 1
+c2 = fclose int fd
+if gt k2 0
+  ret -3
+end
+ret long pos
+end
+
+fn writeFileAll path view uchar * plen ulong src view uchar * n ulong to int
+fd = fopen path 0 plen 577 384
+if lt fd 0
+  ret -1
+end
+pos = ulong 0
+while lt pos n bound 262144
+  k = write int fd src pos sub n pos
+  if le k 0
+    c0 = fclose int fd
+    ret -2
+  end
+  pos = add pos ulong k
+end
+fs = fsync int fd
+c1 = fclose int fd
+ret 0
+end
+
+fn loadLE64 buf view uchar * off ulong to ulong
+v = ulong get buf off
+v = or v shl ulong get buf add off 1 8
+v = or v shl ulong get buf add off 2 16
+v = or v shl ulong get buf add off 3 24
+v = or v shl ulong get buf add off 4 32
+v = or v shl ulong get buf add off 5 40
+v = or v shl ulong get buf add off 6 48
+v = or v shl ulong get buf add off 7 56
+ret v
+end
+
+fn storeLE64 buf edit uchar * off ulong v ulong to void
+put buf off uchar and v 255
+put buf add off 1 uchar and shr v 8 255
+put buf add off 2 uchar and shr v 16 255
+put buf add off 3 uchar and shr v 24 255
+put buf add off 4 uchar and shr v 32 255
+put buf add off 5 uchar and shr v 40 255
+put buf add off 6 uchar and shr v 48 255
+put buf add off 7 uchar and shr v 56 255
+end
+
+fn ctEqBytes a view uchar * b view uchar * n ulong to ulong
+diff = ulong 0
+for i ulong n bound 65536
+  diff = or diff ulong xor get a i get b i
+end
+note Return 1 iff diff == 0, else 0 (constant time)
+nz = or diff sub 0 diff
+top = shr nz 63
+ret xor top 1
+end
+
+fn zeroBytes dst edit uchar * n ulong to void
+for i ulong n bound 131072
+  put dst i uchar 0
+end
+end
+
+fn zeroGlobalSecrets to void
+for i ulong 64
+  put gKey i uchar 0
+end
+for i ulong 32
+  put gNonce i uchar 0
+  put gTagA i uchar 0
+  put gTagB i uchar 0
+end
+for i ulong 64
+  put gTmp64 i uchar 0
+end
+for i ulong 32
+  put gTmp32 i uchar 0
+end
+for i ulong 65536
+  put gMsg i uchar 0
+end
+for i ulong 131072
+  put gPad i uchar 0
+end
+sc = scrub 512
+end
+
+fn strEq a view uchar * alen ulong b view uchar * to bool
+if ne alen len b
+  ret false
+end
+for i ulong alen bound 256
+  if ne get a i get b i
+    ret false
+  end
+end
+ret true
+end
+
+fn parseDecU64 buf view uchar * n ulong to long
+if or eq n 0 gt n 20
+  ret -1
+end
+v = ulong 0
+for i ulong n bound 20
+  c = get buf i
+  if or lt c 48 gt c 57
+    ret -1
+  end
+  d = ulong sub c 48
+  if gt v 1844674407370955161
+    ret -1
+  end
+  v = add mul v 10 d
+end
+ret long v
+end

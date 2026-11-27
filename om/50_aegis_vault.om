@@ -1,0 +1,519 @@
+note SPDX-License-Identifier: Apache-2.0
+note 50_aegis_vault.om: Fail-Stop Sovereign Vault Engine:
+note   - Sticky HALT tripwire state file (`vault.state`, 160 B, self-MACed)
+note   - Envelope framing (`AEGS`, 72 B header + AD + CT + 64 B dual Tag_A || Tag_B)
+note   - Modes: 1 = IT-ONLY (P=NP & Quantum immune), 2 = CASCADE (IT + PQ Hybrid), 3 = PQ-SPONGE
+note   - Mandatory boot self-test (M127 field + Fermat inv + OM-HELIX-1024 KATs + live 1-bit tamper probes)
+note   - File / binary dual-seal manifest (`AGMF`, 144 B)
+
+global gMeta ulong 5
+
+text katEmptyHex "072a106bd4445c8eaf640c00854a7dc3e576507f6f3cc38a677a38595a4a67f48f9ff7a1c2744b7f48eddd909014ce1b0158784aa80cd3550d9c44d6319550f0"
+text katAbcHex "816bee5f56e0032845581531c498a12342479d8e73394aadb44c889f52df2a47d1271860be50b560f61ce4cbf751ca20643c3b4c7eb78556983e9158dcb10944"
+text katAbcMsg "abc"
+
+text tErrBootSelfTest "AEGIS_SELF_TEST_HALT: BOOT_INTEGRITY_FAILED\n"
+text tErrStateTamper "AEGIS_HALT: STATE_FILE_TAMPERED\n"
+text tErrLatched "AEGIS_HALT: SYSTEM_LATCHED_HALTED\n"
+text tErrReplay "AEGIS_HALT: REPLAY_OR_ROLLBACK_DETECTED\n"
+text tErrPadExhaust "AEGIS_HALT: OTP_PAD_EXHAUSTED\n"
+text tErrNonCanon "AEGIS_HALT: NON_CANONICAL_TAG_OR_FRAME\n"
+text tErrTamperA "AEGIS_HALT: DM127_UNCONDITIONAL_MAC_FAILED\n"
+text tErrTamperB "AEGIS_HALT: HELIX1024_MAC_FAILED\n"
+text tErrFileTamper "AEGIS_HALT: FILE_OR_BINARY_TAMPERED\n"
+
+fn parseHexBytes dst edit uchar * hexSrc view uchar * nBytes ulong to void
+for i ulong nBytes bound 64
+  hi = hexNibble get hexSrc mul i 2
+  lo = hexNibble get hexSrc add mul i 2 1
+  put dst i uchar or shl hi 4 lo
+end
+end
+
+note Read/write 64-bit LE fields directly in global gState
+fn gState_get64 off ulong to ulong
+tmp = new uchar 8 0
+for i ulong 8
+  put tmp i get gState add off i
+end
+ret loadLE64 tmp 0
+end
+
+fn gState_put64 off ulong v ulong to void
+tmp = new uchar 8 0
+storeLE64 tmp 0 v
+for i ulong 8
+  put gState add off i get tmp i
+end
+end
+
+note Initialize armed vault.state in gState[0..160) for given padTotal (requires gKey loaded)
+fn state_init_mem padTotal ulong to void
+for i ulong 160
+  put gState i uchar 0
+end
+put gState 0 uchar 65
+put gState 1 uchar 71
+put gState 2 uchar 83
+put gState 3 uchar 84
+put gState 4 uchar 1
+put gState 5 uchar 0
+gState_put64 8 0
+gState_put64 16 0
+gState_put64 24 padTotal
+hx_state_mac512
+for i ulong 64
+  put gState add 96 i get gTmp64 i
+end
+end
+
+note Verify gState[0..160) against gKey. Returns: 0 = ARMED, 1 = LATCHED_HALTED, -1 = TAMPERED
+fn state_verify_mem to int
+got = new uchar 64 0
+exp = new uchar 64 0
+if or ne get gState 0 uchar 65 ne get gState 1 uchar 71
+  ret -1
+end
+if or ne get gState 2 uchar 83 ne get gState 3 uchar 84
+  ret -1
+end
+if ne get gState 4 uchar 1
+  ret -1
+end
+if or ne get gState 6 uchar 0 ne get gState 7 uchar 0
+  ret -1
+end
+hflag = get gState 5
+if and ne hflag uchar 0 ne hflag uchar 1
+  ret -1
+end
+hx_state_mac512
+for i ulong 64
+  put exp i get gTmp64 i
+  put got i get gState add 96 i
+end
+ok = ctEqBytes exp got 64
+zeroBytes got 64
+zeroBytes exp 64
+if ne ok 1
+  ret -1
+end
+if eq hflag uchar 1
+  ret 1
+end
+ret 0
+end
+
+note Re-MAC gState[0..96) into gState[96..160) and persist atomically with fsync
+fn state_save_file spath view uchar * splen ulong to int
+buf = new uchar 160 0
+hx_state_mac512
+for i ulong 64
+  put gState add 96 i get gTmp64 i
+end
+for i ulong 160
+  put buf i get gState i
+end
+rc = writeFileAll spath splen buf 160
+zeroBytes buf 160
+ret rc
+end
+
+note Latch sticky HALT flag = 1 in gState and persist to disk (best-effort fsync)
+fn state_latch_and_save spath view uchar * splen ulong to void
+put gState 5 uchar 1
+rc = state_save_file spath splen
+end
+
+note Chain running 512-bit OM-HELIX-1024 digest: chain = H(chain || gOut[0..frameLen))
+fn state_chain_gOut frameLen ulong to void
+out64 = new uchar 64 0
+hx_sponge_init 0x434841494e353107
+hx_absorb_gState 32 64
+hx_absorb_gOut 0 frameLen
+hx_pad_and_finalize uchar 0x19
+hx_squeeze32_local out64 0
+hx_squeeze32_local out64 32
+for i ulong 64
+  put gState add 32 i get out64 i
+end
+zeroBytes out64 64
+hx_clear
+end
+
+note Write 72-byte AEGS header into gOut[0..72)
+fn write_aegs_hdr mode uchar seq ulong padOff ulong adLen ulong ctLen ulong to void
+hdr = new uchar 72 0
+put hdr 0 uchar 65
+put hdr 1 uchar 69
+put hdr 2 uchar 71
+put hdr 3 uchar 83
+put hdr 4 uchar 1
+put hdr 5 mode
+put hdr 6 uchar 0
+put hdr 7 uchar 0
+storeLE64 hdr 8 seq
+storeLE64 hdr 16 padOff
+storeLE64 hdr 24 adLen
+storeLE64 hdr 32 ctLen
+for i ulong 32
+  put hdr add 40 i get gNonce i
+end
+for i ulong 72
+  put gOut i get hdr i
+end
+zeroBytes hdr 72
+end
+
+fn otp_xor_gOut ctOff ulong otpBase ulong ctLen ulong to void
+for i ulong ctLen bound 65536
+  idx = add ctOff i
+  put gOut idx xor get gOut idx get gPad add otpBase i
+end
+end
+
+note Core envelope seal: encrypts gMsg[0..ptLen) with gAd[0..adLen) into gOut[0..frameLen).
+note Returns frameLen (>0) on success, or negative exit code on pad exhaustion / invalid args.
+fn aegis_seal_core mode uchar seq ulong padOff ulong adLen ulong ctLen ulong to long
+if or gt adLen 4096 gt ctLen 65536
+  ret -2
+end
+if and ne mode MODE_IT_ONLY and ne mode MODE_CASCADE ne mode MODE_PQ_SPONGE
+  ret -2
+end
+write_aegs_hdr mode seq padOff adLen ctLen
+for i ulong adLen bound 4096
+  put gOut add 72 i get gAd i
+end
+ctOff = add 72 adLen
+for i ulong ctLen bound 65536
+  put gOut add ctOff i get gMsg i
+end
+note Layer 1 (IT-CORE): Vernam OTP XOR using gPad[padOff+64 .. padOff+64+ctLen)
+if or eq mode MODE_IT_ONLY eq mode MODE_CASCADE
+  otp_xor_gOut ctOff add padOff 64 ctLen
+end
+note Layer 2 (OM-HELIX-1024): Post-Quantum 512-bit keystream XOR
+if or eq mode MODE_CASCADE eq mode MODE_PQ_SPONGE
+  hx_xof_xor_gOut ctOff ctLen
+end
+note Layer 1 Auth: Unconditional DM127-MAC (with redundant Horner==Estrin fault check)
+tagOff = add ctOff ctLen
+if or eq mode MODE_IT_ONLY eq mode MODE_CASCADE
+  dm127_mac_gOut padOff adLen ctLen
+  for i ulong 32
+    put gOut add tagOff i get gTagA i
+  end
+else
+  for i ulong 32
+    put gOut add tagOff i uchar 0
+  end
+end
+note Layer 2 Auth: Post-Quantum OM-HELIX-1024 256-bit MAC
+tagBOff = add tagOff 32
+if or eq mode MODE_CASCADE eq mode MODE_PQ_SPONGE
+  hx_mac256_gOut adLen ctLen
+  for i ulong 32
+    put gOut add tagBOff i get gTagB i
+  end
+else
+  for i ulong 32
+    put gOut add tagBOff i uchar 0
+  end
+end
+ret long add tagBOff 32
+end
+
+note Helper: verify all 32 bytes at gOut[off..off+32) are strictly 0 (catches unused-tag tampering!)
+fn check_gOut_zero32 off ulong to ulong
+z = new uchar 32 0
+got = new uchar 32 0
+for i ulong 32
+  put got i get gOut add off i
+end
+ok = ctEqBytes z got 32
+zeroBytes got 32
+ret ok
+end
+
+note Helper: verify canonical F_{M127} encoding on BOTH 16-byte halves of Tag_A at gOut[off..off+32)
+fn check_gOut_tagA_canon off ulong to ulong
+buf = new uchar 32 0
+v = new ulong 5 0
+for i ulong 32
+  put buf i get gOut add off i
+end
+ok1 = m127_load16_strict v buf 0
+ok2 = m127_load16_strict v buf 16
+zeroBytes buf 32
+m127_zero v
+ret and ok1 ok2
+end
+
+note Step 1 of fail-closed open: parse & validate header into gMeta[0..4] = (mode, seq, padOff, adLen, ctLen)
+fn aegis_open_hdr frameLen ulong lastSeq ulong to long
+hdr = new uchar 72 0
+if lt frameLen 136
+  ret neg long EXIT_HALT_NONCANON
+end
+for i ulong 72
+  put hdr i get gOut i
+end
+if or ne get hdr 0 uchar 65 ne get hdr 1 uchar 69
+  ret neg long EXIT_HALT_NONCANON
+end
+if or ne get hdr 2 uchar 71 ne get hdr 3 uchar 83
+  ret neg long EXIT_HALT_NONCANON
+end
+if ne get hdr 4 uchar 1
+  ret neg long EXIT_HALT_NONCANON
+end
+mode = get hdr 5
+if and ne mode MODE_IT_ONLY and ne mode MODE_CASCADE ne mode MODE_PQ_SPONGE
+  ret neg long EXIT_HALT_NONCANON
+end
+if or ne get hdr 6 uchar 0 ne get hdr 7 uchar 0
+  ret neg long EXIT_HALT_NONCANON
+end
+seq = loadLE64 hdr 8
+if le seq lastSeq
+  ret neg long EXIT_HALT_REPLAY
+end
+adLen = loadLE64 hdr 24
+ctLen = loadLE64 hdr 32
+if or gt adLen 4096 gt ctLen 65536
+  ret neg long EXIT_HALT_NONCANON
+end
+if ne add add 72 adLen add ctLen 64 frameLen
+  ret neg long EXIT_HALT_NONCANON
+end
+put gMeta 0 ulong mode
+put gMeta 1 seq
+put gMeta 2 loadLE64 hdr 16
+put gMeta 3 adLen
+put gMeta 4 ctLen
+for i ulong 32
+  put gNonce i get hdr add 40 i
+end
+zeroBytes hdr 72
+ret 0
+end
+
+note Step 2 of fail-closed open: verify Tag_A (DM127 + Horner==Estrin) and Tag_B (OM-HELIX-1024)
+fn aegis_open_verify padTotal ulong to long
+gotTag = new uchar 32 0
+expTag = new uchar 32 0
+mode = uchar get gMeta 0
+padOff = get gMeta 2
+adLen = get gMeta 3
+ctLen = get gMeta 4
+tagAOff = add add 72 adLen ctLen
+if or eq mode MODE_IT_ONLY eq mode MODE_CASCADE
+  need = add 64 ctLen
+  if or gt padOff padTotal gt need sub padTotal padOff
+    ret neg long EXIT_HALT_PAD_EXHAUST
+  end
+  if ne check_gOut_tagA_canon tagAOff 1
+    ret neg long EXIT_HALT_NONCANON
+  end
+  dm127_mac_gOut padOff adLen ctLen
+  for i ulong 32
+    put gotTag i get gOut add tagAOff i
+    put expTag i get gTagA i
+  end
+  okA = ctEqBytes expTag gotTag 32
+  zeroBytes gotTag 32
+  zeroBytes expTag 32
+  if ne okA 1
+    ret neg long EXIT_HALT_TAMPER
+  end
+else
+  if ne check_gOut_zero32 tagAOff 1
+    ret neg long EXIT_HALT_TAMPER
+  end
+end
+tagBOff = add tagAOff 32
+if or eq mode MODE_CASCADE eq mode MODE_PQ_SPONGE
+  hx_mac256_gOut adLen ctLen
+  for i ulong 32
+    put gotTag i get gOut add tagBOff i
+    put expTag i get gTagB i
+  end
+  okB = ctEqBytes expTag gotTag 32
+  zeroBytes gotTag 32
+  zeroBytes expTag 32
+  if ne okB 1
+    ret neg long EXIT_HALT_TAMPER
+  end
+else
+  if ne check_gOut_zero32 tagBOff 1
+    ret neg long EXIT_HALT_TAMPER
+  end
+end
+ret 0
+end
+
+note Step 3 of fail-closed open: ONLY called after ALL auth tags pass; decrypts CT -> gMsg[0..ctLen)
+fn aegis_open_decrypt to long
+mode = uchar get gMeta 0
+padOff = get gMeta 2
+adLen = get gMeta 3
+ctLen = get gMeta 4
+ctOff = add 72 adLen
+if or eq mode MODE_CASCADE eq mode MODE_PQ_SPONGE
+  hx_xof_xor_gOut ctOff ctLen
+end
+if or eq mode MODE_IT_ONLY eq mode MODE_CASCADE
+  otp_xor_gOut ctOff add padOff 64 ctLen
+end
+for i ulong ctLen bound 65536
+  put gMsg i get gOut add ctOff i
+end
+ret long ctLen
+end
+
+note Core fail-closed envelope open: returns ctLen (>= 0) on PASS, or negative halt code on ANY 1-bit failure.
+fn aegis_open_core frameLen ulong lastSeq ulong padTotal ulong to long
+rc1 = aegis_open_hdr frameLen lastSeq
+if lt rc1 0
+  ret rc1
+end
+rc2 = aegis_open_verify padTotal
+if lt rc2 0
+  ret rc2
+end
+ret aegis_open_decrypt
+end
+
+note Mandatory Startup Self-Test (runs on every invocation before touching user data!)
+note Verifies: (1) M127 field + Fermat inverse, (2) OM-HELIX-1024 golden KATs,
+note (3) live CASCADE round-trip + 3 live 1-bit tamper probes (CT, Tag_A, Tag_B).
+fn aegis_boot_selftest_m127 to int
+a = new ulong 5 0
+b = new ulong 5 0
+c = new ulong 5 0
+one = new ulong 5 0
+m127_one one
+note Check (M127 - 1)^2 == 1 mod M127
+m127_from_u64x2 a 0xfffffffffffffffe 0x7fffffffffffffff
+m127_sq b a
+if ne m127_eq_ct b one 1
+  ret -1
+end
+note Check a * m127_inv(a) == 1 mod M127 on 127-bit test element
+m127_from_u64x2 a 0x123456789abcdef0 0x1122334455667788
+m127_inv b a
+m127_mul c a b
+if ne m127_eq_ct c one 1
+  ret -2
+end
+ret 0
+end
+
+fn aegis_boot_selftest_kats to int
+got = new uchar 64 0
+exp = new uchar 64 0
+emptyBuf = new uchar 1 0
+note 1. OM-HELIX-1024("") == katEmptyHex
+hx_hash512_local got emptyBuf 0
+parseHexBytes exp katEmptyHex 64
+if ne ctEqBytes got exp 64 1
+  ret -1
+end
+note 2. OM-HELIX-1024("abc") == katAbcHex
+abc = new uchar 3 0
+put abc 0 uchar 97
+put abc 1 uchar 98
+put abc 2 uchar 99
+hx_hash512_local got abc 3
+parseHexBytes exp katAbcHex 64
+if ne ctEqBytes got exp 64 1
+  ret -2
+end
+ret 0
+end
+
+fn aegis_boot_selftest_tamper to int
+note Seed deterministic test key, nonce, pad, AD, plaintext
+for i ulong 64
+  put gKey i uchar and add mul i 7 3 255
+end
+for i ulong 32
+  put gNonce i uchar and add mul i 11 5 255
+end
+for i ulong 256
+  put gPad i uchar and add mul i 13 17 255
+end
+for i ulong 8
+  put gAd i uchar add 65 i
+end
+for i ulong 16
+  put gMsg i uchar add 97 i
+end
+flen = aegis_seal_core MODE_CASCADE 1 0 8 16
+if ne flen 160
+  ret -1
+end
+note Save sealed copy in gFileBuf[0..160) so we can run 4 independent checks
+for i ulong 160
+  put gFileBuf i get gOut i
+end
+note Probe 1: Valid CASCADE frame MUST open to exact plaintext
+olen = aegis_open_core 160 0 256
+if ne olen 16
+  ret -2
+end
+for i ulong 16
+  if ne get gMsg i uchar add 97 i
+    ret -3
+  end
+end
+note Probe 2: Flip 1 bit in Ciphertext (byte 80 = 72 + 8) MUST HALT!
+for i ulong 160
+  put gOut i get gFileBuf i
+end
+put gOut 80 xor get gOut 80 uchar 1
+if ge aegis_open_core 160 0 256 0
+  ret -4
+end
+note Probe 3: Flip 1 bit in Tag_A (byte 96 = 72 + 8 + 16) MUST HALT!
+for i ulong 160
+  put gOut i get gFileBuf i
+end
+put gOut 96 xor get gOut 96 uchar 1
+if ge aegis_open_core 160 0 256 0
+  ret -5
+end
+note Probe 4: Flip 1 bit in Tag_B (byte 128 = 96 + 32) MUST HALT!
+for i ulong 160
+  put gOut i get gFileBuf i
+end
+put gOut 128 xor get gOut 128 uchar 1
+if ge aegis_open_core 160 0 256 0
+  ret -6
+end
+zeroGlobalSecrets
+for i ulong 160
+  put gFileBuf i uchar 0
+  put gOut i uchar 0
+end
+ret 0
+end
+
+fn aegis_boot_selftest to void
+if ne aegis_boot_selftest_m127 0
+  zeroGlobalSecrets
+  printErr tErrBootSelfTest
+  trap 8
+end
+if ne aegis_boot_selftest_kats 0
+  zeroGlobalSecrets
+  printErr tErrBootSelfTest
+  trap 8
+end
+if ne aegis_boot_selftest_tamper 0
+  zeroGlobalSecrets
+  printErr tErrBootSelfTest
+  trap 8
+end
+end
