@@ -223,3 +223,19 @@ Every mathematical constant, primality check, limb overflow bound, and security 
 - **Reply:**
   - `len` = `126`, `first5` = `{4, 14, 194, 37634, 1416317954}`, `last3` = `{87676307088191859152273331489412200665, 18446744073709551616, 0}`, `is_zero` = `True` (exact 126-element certificate also kernel-checked in Lean 4!).
 
+---
+
+## Receipt 9: Exact `AEGS` Frame Degree Forgery Bounds & Post-Hardening Benchmark Conversions (`math-check`)
+- **Query (`WolframLanguageEvaluator`):** Evaluated exact $d_{\mathrm{frame}} = 7 + \lceil \mathrm{adLen}/15 \rceil + \lceil \mathrm{ctLen}/15 \rceil$ dual-lane bounds for `(0,0)`, `(0,64)`, `(0,4096)`, `(0,65536)`, `(4096,65536)`, post-hardening `552e3c5` MacBook (`3958286`, `1597052`, `521976` ns; `133232 B`) & DGX Spark (`2168815`, `1406837`, `370490` ns; `96892 B`) throughputs, exact `Min[n, c]` sponge bounds, and 1 TB / 1 GiB pad capacities.
+- **Reply:**
+  - Exact `AEGS` frame forgery bounds ($q = 1$, unconditional):
+    - `(0, 0)` ($d = 7$): `248.385` bits uniform ($\le 1.693 \times 10^{-75}$), `245.215` bits conservative ($\le 1.523 \times 10^{-74}$)
+    - `(0, 64)` ($d = 12$): `246.830` bits uniform ($\le 4.974 \times 10^{-75}$), `243.660` bits conservative ($\le 4.477 \times 10^{-74}$)
+    - `(0, 4096)` ($d = 281$): `237.731` bits uniform ($\le 2.728 \times 10^{-72}$), `234.561` bits conservative ($\le 2.455 \times 10^{-71}$)
+    - `(0, 65536)` ($d = 4,377$): `229.809` bits uniform ($\le 6.618 \times 10^{-70}$), `226.639` bits conservative ($\le 5.956 \times 10^{-69}$)
+    - `(4096, 65536)` ($d = 4,651$): `229.633` bits uniform ($\le 7.473 \times 10^{-70}$), `226.463` bits conservative ($\le 6.725 \times 10^{-69}$)
+  - Post-hardening native benchmarks:
+    - MacBook Apple Silicon (`130.11 KiB`): `OM-HELIX-1024` 64 KiB `16.557 MB/s` (`60.399 ns/B`, `3.958 ms`); `DM127-MAC` 64 KiB `41.036 MB/s` (`24.369 ns/B`, `1.597 ms`); `CASCADE` 4 KiB `7.8471 MB/s` (`521.98 µs`).
+    - DGX Spark Cortex-X925 `CPU 7` (`94.621 KiB`): `OM-HELIX-1024` 64 KiB `30.217 MB/s` (`33.093 ns/B`, `2.169 ms`); `DM127-MAC` 64 KiB `46.584 MB/s` (`21.467 ns/B`, `1.407 ms`); `CASCADE` 4 KiB `11.056 MB/s` (`370.49 µs`).
+  - Pad capacities: `240,384,615` 4 KiB messages per 1 TB (`10^12 B`); `8,388,608` 64 B messages per 1 GiB (`2^30 B`).
+

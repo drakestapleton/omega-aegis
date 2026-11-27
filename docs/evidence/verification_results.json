@@ -1,5 +1,5 @@
 {
-  "binary": "/Users/drakestapleton/.gemini/antigravity/scratch/omega-aegis/bin/omega-aegis-macos",
+  "binary": "bin/omega-aegis-macos",
   "binary_bytes": 133232,
   "tests": {
     "self_test_and_fault_probe": "PASS (self-test rc=0, fault-probe trap8 rc=108)",
@@ -12,7 +12,7 @@
       "vault_state_bits_caught": "1280/1280",
       "total_bits_caught": "5432/5432",
       "plaintext_bytes_leaked": 0,
-      "elapsed_s": 21.23
+      "elapsed_s": 117.76
     },
     "state_machine_failsafes": "PASS (replay=79, sticky_halt=78, pad_reuse=79, pad_exhaust=80, noncanon_4x=81, downgrade_open_3x=77, downgrade_seal_latch=77->78, ro_state_no_2tp=3, seq_u64max=79, bad_padcur=77, parseDecU64_5x=2, ad_4x_flip_shift=PASS, tagB=77, oversize_failclosed=3)",
     "self_binary_and_shamir": "PASS (self-binary 10/10 patches + manifest 5/5 + 256KiB boundary/oversize, Shamir C(5,3)=10/10 + (16,16) exact, 7/7 flips + 2/2 non-canon M127 + mismatched-n caught)",
@@ -45,5 +45,5 @@
       }
     }
   },
-  "bench_raw": "AEGIS_BENCH helix1024_64k_ns=3958286 dm127_64k_ns=1597052 cascade_4k_ns=521976"
+  "bench_raw": "AEGIS_BENCH helix1024_64k_ns=5402726 dm127_64k_ns=2734562 cascade_4k_ns=891035"
 }

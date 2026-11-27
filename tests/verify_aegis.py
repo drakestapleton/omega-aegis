@@ -76,7 +76,8 @@ def inv_hx_round(s: list[int], r: int) -> None:
 
 def main():
     assert os.path.exists(BIN), f"Binary not found: {BIN}"
-    report = {"binary": BIN, "binary_bytes": os.path.getsize(BIN), "tests": {}}
+    bin_label = os.path.relpath(BIN, ROOT) if os.path.abspath(BIN).startswith(os.path.abspath(ROOT) + os.sep) else os.path.basename(BIN)
+    report = {"binary": bin_label, "binary_bytes": os.path.getsize(BIN), "tests": {}}
     tmp = tempfile.mkdtemp(prefix="aegis_verify_")
     try:
         # 1. Boot self-test + fault-probe
