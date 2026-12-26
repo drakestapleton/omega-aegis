@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note 00_common.om: Core constants, Wolfram-verified fifth-root-of-prime IV & RC tables,
 note zero-allocation buffered I/O, constant-time primitives, dit/scrub wrappers, and halt helpers.
 

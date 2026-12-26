@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: MIT
 Exhaustive verification, adversarial 1-bit tamper torture, fault-injection,
 Shamir threshold, binary anti-patch, and SAC cryptanalysis suite for omega-aegis.
 """

@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note 10_m127_field.om: Constant-time prime field F_{2^127 - 1} arithmetic in 5 limbs (26, 26, 26, 26, 23).
 note Matches Lean 4 verified model `OmegaAegisProof.mulLimb5` (zero u64 overflow, canonical < 2^127 - 1).
 

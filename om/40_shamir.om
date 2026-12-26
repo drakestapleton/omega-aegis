@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note 40_shamir.om: Unconditional Shamir (t, n) Secret Sharing over F_{2^127 - 1}
 note for 512-bit (64-byte) master keys. Any t-1 shares leak 0 bits even under P = NP + Quantum.
 note Every 128-byte share carries an OM-HELIX-1024 integrity seal so any 1-bit flip halts immediately.

@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note 30_helix1024.om: OM-HELIX-1024 — Sovereign 1024-bit 4-strand braided Algebraic-ARX +
 note Odd-Group (a + b + 2ab) + Cross-Strand Toffoli Sponge Permutation.
 note Zero SHA, zero AES, zero ChaCha, zero lookup tables.

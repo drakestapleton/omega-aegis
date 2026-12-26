@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note 50_aegis_vault.om: Fail-Stop Sovereign Vault Engine:
 note   - Sticky HALT tripwire state file (`vault.state`, 160 B, self-MACed)
 note   - Envelope framing (`AEGS`, 72 B header + AD + CT + 64 B dual Tag_A || Tag_B)

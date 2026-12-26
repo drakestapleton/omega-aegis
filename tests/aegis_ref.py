@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: MIT
 Independent clean-room Python reference oracle for omega-aegis:
   - Field F_{2^127 - 1} exact arithmetic
   - Dual-Mersenne-127 Universal Polynomial MAC (DM127-MAC)

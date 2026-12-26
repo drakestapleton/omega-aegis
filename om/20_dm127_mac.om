@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note 20_dm127_mac.om: Unconditional Dual-Mersenne-127 Universal Polynomial MAC (DM127-MAC)
 note with redundant Horner + Even/Odd Estrin fault-detection verifier.
 note Survives both Quantum Computers and P = NP (zero computational hardness assumptions).

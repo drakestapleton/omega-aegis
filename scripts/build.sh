@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 # Build omega-aegis from pure seeded Omega (OM-2) on macOS Apple Silicon (a64macos) or Linux AArch64 (a64linux).
 set -eu
 

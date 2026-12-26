@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note 60_cli.om: Production CLI for omega-aegis (pure seeded OM-2, zero C, zero libc, zero SHA).
 
 global ioArgLen ulong 8
