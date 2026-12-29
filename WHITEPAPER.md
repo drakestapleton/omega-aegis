@@ -3,7 +3,7 @@
 **Author:** Drake Stapleton (AienOS / Sovereign Intelligence™)  
 **Version:** 1.0 · **Commit Baseline:** `omega-aegis` (`main`) · **License:** Apache-2.0  
 **Public Repositories (Verify Everything Yourself):**
-- **Interplane (Primary):** `https://interplane.io/drakestapleton/omega-aegis.git`
+- **Source:** `https://github.com/drakestapleton/omega-aegis.git`
 - **GitHub Mirror (Browsable):** [github.com/drakestapleton/omega-aegis](https://github.com/drakestapleton/omega-aegis)
 - **Machine-Checked Lean 4 Proofs (Zero Mathlib):** [docs/proofs/OmegaAegisProof.lean](https://github.com/drakestapleton/omega-aegis/blob/main/docs/proofs/OmegaAegisProof.lean)
 - **Verbatim Lean 4.36.0 Verification Receipt:** [docs/evidence/lean4_receipt.txt](https://github.com/drakestapleton/omega-aegis/blob/main/docs/evidence/lean4_receipt.txt)
@@ -236,8 +236,8 @@ Converted via Wolfram (Receipt 9) from post-hardening `bench_raw` receipts:
 Anyone with Lean 4 (and optionally Python 3 / `omc`) can reproduce the formal proofs and test suite offline in under 30 seconds:
 
 ```sh
-# 1. Clone from Interplane (primary) or GitHub (mirror)
-git clone https://interplane.io/drakestapleton/omega-aegis.git
+# 1. Clone from GitHub
+git clone https://github.com/drakestapleton/omega-aegis.git
 # or: git clone https://github.com/drakestapleton/omega-aegis.git
 cd omega-aegis
 
